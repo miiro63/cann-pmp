@@ -116,7 +116,7 @@
       dateLabel: '计划解决时间', dateKey: 'plan_date',
       statuses: SIMPLE_STATUS, kanban: SIMPLE_STATUS,
       searchPlaceholder: '搜索客户、问题概述、描述、DTS 单号、责任人、版本或组件',
-      columns: ['title', 'status', 'risk', 'owner', 'component', 'plan', 'actions'],
+      columns: ['title', 'dts_no', 'status', 'risk', 'owner', 'component', 'plan', 'actions'],
       sortOptions: [
         { key: 'updated_at', label: '最后更新' }, { key: 'risk', label: '风险等级' },
         { key: 'plan_date', label: '计划解决时间' }, { key: 'occurred_date', label: '问题发生日期' },

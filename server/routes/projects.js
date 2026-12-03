@@ -5,6 +5,7 @@ const auth = require('../auth');
 const { projectMiddleware, requireProjectAdmin, MODULES, getAccess } = require('../permissions');
 const { sendNotification } = require('../services/notify');
 const { scanProjectAlerts } = require('../services/alerts');
+const plan = require('../services/projectplan');
 
 const router = express.Router();
 
@@ -112,24 +113,88 @@ router.delete('/:projectId', auth.requireAuth, auth.requireRole('super_admin'), 
   res.json({ deleted: true });
 });
 
+// ---------- 项目目标 ----------
+// 目标只有三类管理角色可写（超管 / 管理员 / 项目管理员），项目管理员靠 projectMiddleware 天然限定在本人项目内。
+router.put('/:projectId/goal', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅超级管理员、管理员与项目管理员可编辑项目目标' });
+  const goal = String(req.body?.goal || '').trim();
+  if (goal.length > 2000) return res.status(400).json({ error: '项目目标不能超过 2000 字' });
+  const before = plan.getGoal(req.project.id);
+  const saved = plan.setGoal(req.project.id, goal);
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'goal_update', project_id: req.project.id, module: 'projects', record_id: req.project.id, description: `更新项目目标「${req.project.name}」`, before_data: { goal: before.goal }, after_data: { goal: saved.goal }, ip: req.ip });
+  res.json({ goal: saved });
+});
+
+// ---------- 关键时间节点（时间轴） ----------
+router.get('/:projectId/milestones', auth.requireAuth, projectMiddleware, (req, res) => {
+  res.json({ milestones: plan.listMilestones(req.project.id), canEdit: !!req.access.isProjectAdmin });
+});
+
+router.post('/:projectId/milestones', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键时间节点' });
+  const result = plan.createMilestone(req.project.id, req.body || {}, req.user);
+  if (result.error) return res.status(400).json({ error: result.error });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_add', project_id: req.project.id, module: 'projects', record_id: result.milestone.id, description: `新增关键时间节点「${result.milestone.title}」`, ip: req.ip });
+  res.status(201).json({ milestone: result.milestone });
+});
+
+router.patch('/:projectId/milestones/:milestoneId', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键时间节点' });
+  const result = plan.updateMilestone(req.project.id, req.params.milestoneId, req.body || {});
+  if (result.error) return res.status(result.notFound ? 404 : 400).json({ error: result.error });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_update', project_id: req.project.id, module: 'projects', record_id: result.milestone.id, description: `调整关键时间节点「${result.milestone.title}」`, ip: req.ip });
+  res.json({ milestone: result.milestone });
+});
+
+router.delete('/:projectId/milestones/:milestoneId', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键时间节点' });
+  const result = plan.deleteMilestone(req.project.id, req.params.milestoneId);
+  if (result.error) return res.status(result.notFound ? 404 : 400).json({ error: result.error });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_delete', project_id: req.project.id, module: 'projects', record_id: req.params.milestoneId, description: '删除关键时间节点', ip: req.ip });
+  res.json({ ok: true });
+});
+
+// ---------- 项目角色配置 ----------
+router.get('/:projectId/roles', auth.requireAuth, projectMiddleware, (req, res) => {
+  const roles = plan.ensureRoles(req.project.id);
+  const counts = db.prepare(`SELECT role_label, COUNT(*) c FROM project_members WHERE project_id=? AND role_label IS NOT NULL GROUP BY role_label`).all(req.project.id);
+  res.json({
+    roles: roles.map((r) => ({ ...r, member_count: counts.find((c) => c.role_label === r.name)?.c || 0 })),
+    canEdit: !!req.access.isProjectAdmin,
+  });
+});
+
+router.put('/:projectId/roles', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可配置项目角色' });
+  const names = Array.isArray(req.body?.roles) ? req.body.roles : null;
+  if (!names) return res.status(400).json({ error: '角色列表格式不正确' });
+  if (names.length > 20) return res.status(400).json({ error: '项目角色最多 20 个' });
+  const inUse = db.prepare('SELECT DISTINCT role_label r FROM project_members WHERE project_id=? AND role_label IS NOT NULL').all(req.project.id).map((x) => x.r);
+  const roles = plan.replaceRoles(req.project.id, names, inUse);
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'role_config', project_id: req.project.id, module: 'projects', description: `配置项目角色：${roles.map((r) => r.name).join('、') || '（空）'}`, ip: req.ip });
+  res.json({ roles });
+});
+
 // ---------- 项目成员 ----------
 router.get('/:projectId/members', auth.requireAuth, projectMiddleware, (req, res) => {
   const members = db.prepare(`SELECT m.*, u.name, u.username, u.emp_no, u.department, u.role, u.status
     FROM project_members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.role_in_project DESC, u.name`).all(req.project.id);
   const candidates = db.prepare(`SELECT id, name, username, emp_no, department FROM users WHERE status='active'
     AND id NOT IN (SELECT user_id FROM project_members WHERE project_id=?) ORDER BY name`).all(req.project.id);
-  res.json({ members, candidates });
+  const roles = plan.ensureRoles(req.project.id);
+  res.json({ members, candidates, roles, canManage: !!req.access.isProjectAdmin });
 });
 
 router.post('/:projectId/members', auth.requireAuth, projectMiddleware, requireProjectAdmin, (req, res) => {
-  const { user_id, role_in_project = 'member', perm_view = 0, perm_create = 0, perm_edit = 0, perm_delete = 0, perm_export = 0, perm_workload = 0, perm_dashboard = 1, perm_report = 0, perm_notify = 0, perm_alert = 0 } = req.body || {};
+  const { user_id, role_in_project = 'member', role_label = null, perm_view = 0, perm_create = 0, perm_edit = 0, perm_delete = 0, perm_export = 0, perm_workload = 0, perm_dashboard = 1, perm_report = 0, perm_notify = 0, perm_alert = 0 } = req.body || {};
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(user_id);
   if (!user) return res.status(404).json({ error: '用户不存在' });
   if (role_in_project === 'admin' && !['super_admin', 'admin'].includes(req.user.role)) return res.status(403).json({ error: '只有超级管理员或管理员可以授予项目内管理员角色' });
   const exists = db.prepare('SELECT id FROM project_members WHERE project_id=? AND user_id=?').get(req.project.id, user_id);
   if (exists) return res.status(409).json({ error: '该用户已是项目成员' });
-  db.prepare(`INSERT INTO project_members (id,project_id,user_id,role_in_project,perm_view,perm_create,perm_edit,perm_delete,perm_export,perm_workload,perm_dashboard,perm_report,perm_notify,perm_alert,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(uid(), req.project.id, user_id, role_in_project,
+  db.prepare(`INSERT INTO project_members (id,project_id,user_id,role_in_project,role_label,perm_view,perm_create,perm_edit,perm_delete,perm_export,perm_workload,perm_dashboard,perm_report,perm_notify,perm_alert,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(uid(), req.project.id, user_id, role_in_project,
+    String(role_label || '').trim().slice(0, 24) || null,
     perm_view ? 1 : 0, perm_create ? 1 : 0, perm_edit ? 1 : 0, perm_delete ? 1 : 0, perm_export ? 1 : 0,
     perm_workload ? 1 : 0, perm_dashboard ? 1 : 0, perm_report ? 1 : 0, perm_notify ? 1 : 0, perm_alert ? 1 : 0, nowISO());
   sendNotification({ userId: user_id, projectId: req.project.id, type: 'member', title: '已加入项目', content: `您已被添加到项目「${req.project.name}」。`, dedupeKey: `member:${req.project.id}:${user_id}:${nowISO()}` });
@@ -143,6 +208,7 @@ router.patch('/:projectId/members/:memberId', auth.requireAuth, projectMiddlewar
   const target = db.prepare('SELECT * FROM users WHERE id=?').get(member.user_id);
   if (target.role === 'super_admin') return res.status(403).json({ error: '不能修改超级管理员的项目权限' });
   if (member.role_in_project === 'admin' && !['super_admin', 'admin'].includes(req.user.role)) return res.status(403).json({ error: '只有超级管理员或管理员可以修改项目内管理员权限' });
+  // 项目管理员可配置「项目角色 + 业务操作权限」，但不能自行改变成员的项目内管理员身份（role_in_project 只有超管/管理员可改）
   const permFields = ['perm_view', 'perm_create', 'perm_edit', 'perm_delete', 'perm_export', 'perm_workload', 'perm_dashboard', 'perm_report', 'perm_notify', 'perm_alert'];
   const sets = [];
   const params = [];
@@ -152,8 +218,18 @@ router.patch('/:projectId/members/:memberId', auth.requireAuth, projectMiddlewar
   if (req.body?.role_in_project && ['super_admin', 'admin'].includes(req.user.role)) {
     sets.push('role_in_project = ?'); params.push(req.body.role_in_project === 'admin' ? 'admin' : 'member');
   }
+  // 项目角色名称（如「项目经理 / 测试」）由项目管理员维护，与系统角色、项目内管理员身份互不影响
+  const roleChanged = 'role_label' in (req.body || {});
+  if (roleChanged) {
+    sets.push('role_label = ?'); params.push(String(req.body.role_label || '').trim().slice(0, 24) || null);
+  }
   if (!sets.length) return res.status(400).json({ error: '没有可修改的权限字段' });
   db.prepare(`UPDATE project_members SET ${sets.join(', ')} WHERE id = ?`).run(...params, member.id);
+  if (roleChanged) {
+    sendNotification({ userId: member.user_id, projectId: req.project.id, type: 'permission', title: '项目角色已调整', content: `您在项目「${req.project.name}」中的职责已调整为「${req.body.role_label || '未设置'}」。`, dedupeKey: `role:${member.id}:${nowISO()}` });
+    auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'member_role', project_id: req.project.id, module: 'projects', record_id: member.user_id, description: `将 ${target.name} 的项目角色设为「${req.body.role_label || '未设置'}」`, before_data: { role_label: member.role_label }, after_data: { role_label: req.body.role_label }, ip: req.ip });
+    return res.json({ ok: true });
+  }
   sendNotification({ userId: member.user_id, projectId: req.project.id, type: 'permission', title: '项目权限已调整', content: `您在项目「${req.project.name}」中的权限已被管理员调整。`, dedupeKey: `perm:${member.id}:${nowISO()}` });
   auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'member_perm', project_id: req.project.id, module: 'projects', record_id: member.user_id, description: `调整成员 ${target.name} 的项目权限`, before_data: member, after_data: req.body, ip: req.ip });
   res.json({ ok: true });
@@ -165,9 +241,13 @@ router.delete('/:projectId/members/:memberId', auth.requireAuth, projectMiddlewa
   const target = db.prepare('SELECT * FROM users WHERE id=?').get(member.user_id);
   if (target.role === 'super_admin') return res.status(403).json({ error: '不能移除超级管理员' });
   if (member.role_in_project === 'admin' && !['super_admin', 'admin'].includes(req.user.role)) return res.status(403).json({ error: '只有超级管理员或管理员可以移除项目内管理员' });
+  if (member.user_id === req.user.id) return res.status(400).json({ error: '不能移除自己的项目成员身份，请联系其他管理员操作' });
+  const isProjectOwner = req.project.owner_id && req.project.owner_id === member.user_id;
+  if (isProjectOwner && !['super_admin', 'admin'].includes(req.user.role)) return res.status(403).json({ error: '项目负责人不能被项目管理员移除，请联系超级管理员或管理员处理' });
   db.prepare('DELETE FROM project_members WHERE id=?').run(member.id);
+  db.prepare('DELETE FROM module_permissions WHERE project_id=? AND user_id=?').run(req.project.id, member.user_id);
   sendNotification({ userId: member.user_id, projectId: req.project.id, type: 'member', title: '已移出项目', content: `您已被移出项目「${req.project.name}」。`, dedupeKey: `member-remove:${member.id}:${nowISO()}` });
-  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'member_remove', project_id: req.project.id, module: 'projects', record_id: member.user_id, description: `移除项目成员 ${target.name}`, ip: req.ip });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'member_remove', project_id: req.project.id, module: 'projects', record_id: member.user_id, description: `移除项目成员 ${target.name}（${target.emp_no}）`, ip: req.ip });
   res.json({ ok: true });
 });
 

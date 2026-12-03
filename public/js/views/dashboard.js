@@ -1,7 +1,7 @@
 (function () {
   const App = (window.App = window.App || {});
   const U = App.utils;
-  const { esc, icon, fmtDateTime, fmtDate } = U;
+  const { esc, icon, fmtDateTime, fmtDate, personCell } = U;
 
   const PALETTE = ['#1d4ed8', '#0ea5e9', '#0d9488', '#7c3aed', '#d97706', '#059669', '#64748b', '#be185d'];
   const MODULE_LABEL = { requirements: '关键需求', transactions: '事务跟踪', issues: '问题', improvements: '回溯改进', trainings: '培训' };
@@ -36,6 +36,149 @@
     </div>`;
   }
 
+  // ---------- 项目目标 / 关键时间节点 ----------
+  function goalHtml(goal) {
+    if (!goal) return '<div class="goal-text is-empty">尚未填写项目目标。项目管理员可在右上角补充目标，填写后会同步出现在周报首章。</div>';
+    return `<div class="goal-text">${esc(goal)}</div>`;
+  }
+
+  const MS_TONE = { done: '#0f8f68', delay: '#cf2b2b', planned: '#1d4ed8' };
+
+  function timelineHtml(list) {
+    if (!list || !list.length) {
+      return U.emptyState('尚未维护关键时间节点', '一个项目可添加多个事项节点，按日期沿时间轴展示，并自动写入周报', '', 'calendar');
+    }
+    const todayMs = Date.now();
+    const few = list.length <= 3;
+    const nodes = list.map((n) => {
+      const d = new Date(`${n.happen_date}T00:00:00+08:00`).getTime();
+      const days = Math.round((d - todayMs) / 86400000);
+      // 高度按「距今天数」递减，形成有节奏的时间轴而不是一排等高柱子
+      const weight = n.status === 'done' ? 26 : days < 0 ? 18 : Math.max(12, Math.min(44, 44 - Math.abs(days) / 10));
+      const color = MS_TONE[n.status] || '#94a3b8';
+      return `<div class="tl-node is-${n.status}" title="${esc(n.note || '')}">
+        <div class="tl-axis"><i class="tl-bar" style="height:${Math.round(weight)}px;background:${color};opacity:.26"></i>
+          <span class="tl-cap" style="color:${color};background:${color}"></span></div>
+        <div class="tl-name">${esc(n.title)}</div>
+        <div class="tl-date">${esc(n.happen_date)}</div>
+        ${n.owner_name ? `<div class="tl-owner">${esc(n.owner_name)}</div>` : ''}
+        <div class="tl-note"><span style="color:${color}">${esc(n.status_label || '')}</span>${n.note ? ` · ${esc(n.note)}` : ''}</div>
+      </div>`;
+    }).join('');
+    return `<div class="timeline-wrap"><div class="timeline-h ${few ? 'few' : ''}">${nodes}</div>
+      <div class="tl-legend"><span><i style="background:#0f8f68"></i>已完成</span>
+        <span><i style="background:#1d4ed8"></i>计划中</span>
+        <span><i style="background:#cf2b2b"></i>已延期</span></div></div>`;
+  }
+
+  function bindPlanActions(root, pid, plan, canEditPlan) {
+    const body = root.querySelector('#dash-body');
+    const refresh = () => render(root);
+
+    const openGoalEditor = () => {
+      U.modal({
+        title: '编辑项目目标', sub: '目标会展示在项目总览顶部，并作为周报第一章输出',
+        body: `<div class="field"><label>项目目标</label>
+          <textarea class="textarea" id="goal-input" rows="7" maxlength="2000" placeholder="例如：2027 年 Q1 完成 8.2 版本发布，训练吞吐相对 8.1 提升 20%，覆盖三大客户场景">${esc(plan.goal || '')}</textarea>
+          <div class="tiny muted mt8">建议写清「时间 + 交付物 + 衡量指标」，便于周报对外汇报。最多 2000 字。</div></div>`,
+        footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">保存目标</button>',
+        onMount: (node, close) => {
+          const ta = node.querySelector('#goal-input');
+          ta.focus();
+          node.querySelector('[data-x="close"]').onclick = close;
+          node.querySelector('[data-x="ok"]').onclick = async () => {
+            try {
+              await App.api.put(`/projects/${pid}/goal`, { goal: ta.value.trim() });
+              U.toast('项目目标已保存'); close(); refresh();
+            } catch (e) { U.toast(e.message, 'error'); }
+          };
+        },
+      });
+    };
+
+    const goalView = body.querySelector('#goal-view');
+    if (goalView && canEditPlan) {
+      goalView.style.cursor = 'pointer';
+      goalView.title = '点击编辑项目目标';
+      goalView.onclick = openGoalEditor;
+    }
+    body.querySelectorAll('#goal-inline-edit, #btn-goal').forEach((b) => { if (b) b.onclick = openGoalEditor; });
+
+    const milestoneForm = (record) => {
+      const isEdit = !!record;
+      U.modal({
+        title: isEdit ? '编辑关键时间节点' : '添加关键时间节点',
+        sub: '一个项目可维护多个节点，按日期沿时间轴展示',
+        body: `<div class="form-grid">
+          <div class="field full"><label>节点名称<span class="req">*</span></label><input class="input" id="ms-title" maxlength="80" value="${esc(record?.title || '')}" placeholder="如：需求冻结 / 版本转测 / 正式发布"></div>
+          <div class="field"><label>节点日期<span class="req">*</span></label><input class="input" type="date" id="ms-date" value="${esc(record?.happen_date || '')}"></div>
+          <div class="field"><label>节点状态</label><select class="select" id="ms-status">
+            <option value="planned" ${!record || record.status === 'planned' ? 'selected' : ''}>计划中</option>
+            <option value="done" ${record?.status === 'done' ? 'selected' : ''}>已完成</option>
+            <option value="delay" ${record?.status === 'delay' ? 'selected' : ''}>已延期</option>
+          </select></div>
+          <div class="field"><label>负责人</label><input class="input" id="ms-owner" maxlength="32" value="${esc(record?.owner_name || '')}" placeholder="姓名"></div>
+          <div class="field"><label>负责人工号</label><input class="input" id="ms-emp" maxlength="32" value="${esc(record?.owner_emp_no || '')}" placeholder="选填"></div>
+          <div class="field full"><label>备注</label><textarea class="textarea" id="ms-note" maxlength="300" placeholder="选填，如交付物或验收口径">${esc(record?.note || '')}</textarea></div>
+        </div>`,
+        footer: `<button class="btn" data-x="close">取消</button>${isEdit ? '<button class="btn btn-danger" data-x="del">删除</button>' : ''}<button class="btn btn-primary" data-x="ok">${isEdit ? '保存' : '添加'}</button>`,
+        onMount: (node, close) => {
+          node.querySelector('[data-x="close"]').onclick = close;
+          const del = node.querySelector('[data-x="del"]');
+          if (del) del.onclick = async () => {
+            const ok = await U.confirmDialog({ title: '删除时间节点', message: `确认删除「${record.title}」？`, danger: true, confirmText: '确认删除' });
+            if (!ok) return;
+            try { await App.api.del(`/projects/${pid}/milestones/${record.id}`); U.toast('节点已删除'); close(); refresh(); }
+            catch (e) { U.toast(e.message, 'error'); }
+          };
+          node.querySelector('[data-x="ok"]').onclick = async () => {
+            const payload = {
+              title: node.querySelector('#ms-title').value.trim(),
+              happen_date: node.querySelector('#ms-date').value,
+              status: node.querySelector('#ms-status').value,
+              owner_name: node.querySelector('#ms-owner').value.trim(),
+              owner_emp_no: node.querySelector('#ms-emp').value.trim(),
+              note: node.querySelector('#ms-note').value.trim(),
+            };
+            if (!payload.title) return U.toast('请填写节点名称', 'error');
+            if (!payload.happen_date) return U.toast('请选择节点日期', 'error');
+            try {
+              if (isEdit) await App.api.patch(`/projects/${pid}/milestones/${record.id}`, payload);
+              else await App.api.post(`/projects/${pid}/milestones`, payload);
+              U.toast(isEdit ? '节点已更新' : '节点已添加'); close(); refresh();
+            } catch (e) { U.toast(e.message, 'error'); }
+          };
+        },
+      });
+    };
+
+    const addBtn = body.querySelector('#ms-add');
+    if (addBtn) addBtn.onclick = () => milestoneForm(null);
+    const manageBtn = body.querySelector('#ms-manage');
+    if (manageBtn) manageBtn.onclick = () => {
+      U.modal({
+        title: '管理关键时间节点', sub: `共 ${plan.milestones.length} 个节点，点击行可编辑`, wide: true,
+        body: plan.milestones.length ? `<div class="table-wrap"><table class="data">
+          <thead><tr><th>日期</th><th>节点事项</th><th>状态</th><th>负责人</th><th style="text-align:right">操作</th></tr></thead>
+          <tbody>${plan.milestones.map((n) => `<tr>
+            <td><span class="t-mono">${esc(n.happen_date)}</span></td>
+            <td><div class="t-title" style="cursor:default">${esc(n.title)}</div>${n.note ? `<div class="t-sub">${esc(n.note)}</div>` : ''}</td>
+            <td><span class="badge ${n.status === 'done' ? 'b-green' : n.status === 'delay' ? 'b-red' : 'b-blue'} plain">${esc(n.status_label)}</span></td>
+            <td>${n.owner_name ? personCell(n.owner_name, n.owner_emp_no) : '<span class="t-mute">—</span>'}</td>
+            <td style="text-align:right"><button class="btn btn-sm" data-ms-edit="${n.id}">编辑</button></td>
+          </tr>`).join('')}</tbody></table></div>` : U.emptyState('暂无时间节点', '点击「添加节点」维护第一个关键时间点', '', 'calendar'),
+        footer: '<button class="btn" data-x="close">关闭</button><button class="btn btn-primary" data-x="add">添加节点</button>',
+        onMount: (node, close) => {
+          node.querySelector('[data-x="close"]').onclick = close;
+          node.querySelector('[data-x="add"]').onclick = () => { close(); milestoneForm(null); };
+          node.querySelectorAll('[data-ms-edit]').forEach((b) => {
+            b.onclick = () => { const rec = plan.milestones.find((x) => x.id === b.dataset.msEdit); close(); milestoneForm(rec); };
+          });
+        },
+      });
+    };
+  }
+
   async function render(root) {
     const pid = App.state.projectId;
     root.innerHTML = `<div class="page">
@@ -46,6 +189,8 @@
           <p>汇总关键需求、事务、问题、回溯改进的运行情况，数据实时来自业务数据库</p>
         </div>
         <div class="ph-actions">
+          ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-goal">${icon('edit')}编辑目标</button>` : ''}
+          ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-ms">${icon('calendar')}关键节点</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-scan">${icon('alert')}执行预警扫描</button>` : ''}
           ${App.state.access?.canReport ? `<button class="btn btn-primary" id="btn-report">${icon('log')}生成项目周报</button>` : ''}
         </div>
@@ -76,10 +221,36 @@
     const m = data.metrics;
     const alerts = data.alerts;
     const canReport = !!App.state.access?.canReport;
+    const projPlan = data.plan || { goal: '', milestones: [], roles: [] };
+    const canEditPlan = !!data.canEditGoal;
 
     const body = root.querySelector('#dash-body');
     body.innerHTML = `
-      <div class="kpi-grid">
+      <div class="card goal-card" id="goal-card">
+        <div class="card-head">
+          <h3>项目目标</h3>
+          <span class="ch-sub">${esc(App.state.project?.name || '')}${projPlan.start_date || projPlan.end_date ? ` · ${esc(projPlan.start_date || '未设置')} ~ ${esc(projPlan.end_date || '未设置')}` : ''}</span>
+          <div class="ch-actions">${canEditPlan ? `<button class="goal-edit-btn" id="goal-inline-edit">${icon('edit')}编辑</button>` : ''}</div>
+        </div>
+        <div class="card-body">
+          <div id="goal-view">${goalHtml(projPlan.goal)}</div>
+          <div class="goal-meta">
+            <span>${projPlan.goal_updated_at ? `最近更新：${fmtDateTime(projPlan.goal_updated_at)}` : '尚未填写项目目标'}</span>
+            ${canEditPlan ? '<span class="tiny muted">· 仅超级管理员、管理员与本项目管理员可编辑</span>' : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt12" id="timeline-card">
+        <div class="card-head"><h3>关键时间节点</h3><span class="ch-sub">项目事项时间轴 · 共 ${projPlan.milestones.length} 个节点</span>
+          <div class="ch-actions">
+            ${canEditPlan ? `<button class="btn btn-sm" id="ms-add">${icon('plus')}添加节点</button>` : ''}
+            ${canEditPlan ? `<button class="btn btn-sm btn-ghost" id="ms-manage">管理节点</button>` : ''}
+          </div></div>
+        <div class="card-body" id="timeline-body">${timelineHtml(projPlan.milestones)}</div>
+      </div>
+
+      <div class="kpi-grid mt12">
         ${kpiCard('requirements', m.requirements, '关键需求')}
         ${kpiCard('transactions', m.transactions, '事务跟踪')}
         ${kpiCard('issues', m.issues, '问题列表')}
@@ -152,6 +323,11 @@
     `;
 
     // KPI click
+    // 项目目标与时间轴的编辑入口（仅三类管理角色可见，服务端会再次校验）
+    bindPlanActions(root, pid, projPlan, canEditPlan);
+    const msBtn = root.querySelector('#btn-ms');
+    if (msBtn) msBtn.onclick = () => { const b = body.querySelector('#ms-manage'); if (b) b.click(); };
+
     body.querySelectorAll('[data-nav]').forEach((node) => {
       node.onclick = () => { location.hash = `#/${node.dataset.nav}`; };
     });

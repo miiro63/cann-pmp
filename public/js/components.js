@@ -14,11 +14,17 @@
   function cell(conf, key, item) {
     switch (key) {
       case 'title': {
+        // 问题列表已单独拆出「DTS 单号」列，标题下方只保留客户信息，避免同一信息出现两次
+        if (conf.key === 'issues') {
+          const extra = `<div class="t-sub">${item.customer ? esc(item.customer) : '—'}</div>`;
+          return `<div class="t-title" data-act="detail" data-id="${item.id}">${esc(item.title)}</div>${extra}`;
+        }
         const sub = item.description || item.detail || '';
-        const extra = conf.key === 'issues'
-          ? `<div class="t-sub">${item.dts_no ? `DTS ${esc(item.dts_no)}` : ''}${item.customer ? `${item.dts_no ? ' · ' : ''}${esc(item.customer)}` : ''}</div>`
-          : `<div class="t-sub">${esc(sub)}</div>`;
-        return `<div class="t-title" data-act="detail" data-id="${item.id}">${esc(item.title)}</div>${extra}`;
+        return `<div class="t-title" data-act="detail" data-id="${item.id}">${esc(item.title)}</div><div class="t-sub">${esc(sub)}</div>`;
+      }
+      case 'dts_no': {
+        if (!item.dts_no) return '<span class="t-mute">—</span>';
+        return `<span class="dts-chip" title="${esc(item.dts_no)}">${esc(item.dts_no)}</span>`;
       }
       case 'status': return statusBadge(item.status);
       case 'priority': return `${priorityBadge(item.priority || 'P2')}`;
@@ -47,7 +53,7 @@
   }
 
   const HEAD_LABELS = {
-    title: '概述', status: '状态', priority: '优先级', risk: '风险等级', owner: '当前责任人', lab: '实验室责任人',
+    title: '概述', dts_no: 'DTS 单号', status: '状态', priority: '优先级', risk: '风险等级', owner: '当前责任人', lab: '实验室责任人',
     site: '现场跟踪人', trainer: '培训人', component: '责任组件', category: '类别', customer: '客户', plan: '计划时间',
     created: '提出时间', train_time: '培训时间', links: '归档链接', actions: '',
   };

@@ -6,13 +6,19 @@ const { projectMiddleware, scopeFilter } = require('../permissions');
 const { dashboard, workloadRows, buildWeeklyReport, DONE_STATUS } = require('../services/stats');
 const { upcomingList, alertInfo } = require('../services/alerts');
 const { sendNotification } = require('../services/notify');
+const plan = require('../services/projectplan');
 const exporter = require('../services/export');
 
 const router = express.Router({ mergeParams: true });
 
 router.get('/dashboard', auth.requireAuth, projectMiddleware, (req, res) => {
   if (!req.access.canDashboard && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有查看项目大盘的权限' });
-  res.json(dashboard(req.project.id));
+  const data = dashboard(req.project.id);
+  // 项目目标、关键时间节点与角色矩阵一并返回，大盘首屏即可展示，避免前端多次请求
+  data.plan = plan.projectPlan(req.project.id);
+  data.canEditGoal = !!req.access.isProjectAdmin;
+  data.canEditTimeline = !!req.access.isProjectAdmin;
+  res.json(data);
 });
 
 router.get('/workload', auth.requireAuth, projectMiddleware, (req, res) => {

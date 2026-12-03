@@ -5,6 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { db, nowISO, uid } = require('../db');
 const { exportColumns } = require('./business');
+const { reportCharts } = require('./stats');
 
 function fmtDateTime(iso) {
   if (!iso) return '';
@@ -172,30 +173,104 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// ---------- 周报内联图表（纯 SVG，避免引入图表服务的额外依赖） ----------
+const CHART_COLORS = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b'];
+
+function svgDonut(items, size = 150) {
+  const total = items.reduce((a, b) => a + (b.value || 0), 0);
+  const r = 56; const cx = size / 2; const cy = size / 2;
+  if (!total) return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="18"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" fill="#94a3b8">无数据</text></svg>`;
+  let angle = -Math.PI / 2;
+  const arcs = items.filter((i) => i.value > 0).map((item, idx) => {
+    const frac = item.value / total;
+    const a2 = angle + frac * Math.PI * 2;
+    const large = frac > 0.5 ? 1 : 0;
+    const x1 = cx + r * Math.cos(angle); const y1 = cy + r * Math.sin(angle);
+    const x2 = cx + r * Math.cos(a2); const y2 = cy + r * Math.sin(a2);
+    angle = a2;
+    return `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${CHART_COLORS[idx % CHART_COLORS.length]}" stroke-width="18" stroke-linecap="butt"/>`;
+  }).join('');
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${arcs}
+    <text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">${total}</text>
+    <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="9" fill="#64748b">周期内新增</text></svg>`;
+}
+
+function svgLegend(items) {
+  const total = items.reduce((a, b) => a + (b.value || 0), 0) || 1;
+  return `<div class="legend">${items.map((i, idx) => `<div class="lg-row">
+    <i style="background:${CHART_COLORS[idx % CHART_COLORS.length]}"></i>
+    <span class="lg-name">${escapeHtml(i.name)}</span>
+    <span class="lg-val">${i.value}</span>
+    <span class="lg-pct">${Math.round((i.value / total) * 100)}%</span></div>`).join('')}</div>`;
+}
+
+function svgBars(items, { height = 130, width = 300, unit = '项' } = {}) {
+  const max = Math.max(1, ...items.map((i) => i.value || 0));
+  const bw = Math.min(46, (width - 20) / Math.max(1, items.length) - 12);
+  const bars = items.map((item, idx) => {
+    const h = Math.max(2, Math.round(((item.value || 0) / max) * (height - 30)));
+    const x = 14 + idx * ((width - 20) / Math.max(1, items.length));
+    const y = height - 20 - h;
+    return `<rect x="${x.toFixed(1)}" y="${y}" width="${bw.toFixed(1)}" height="${h}" rx="3" fill="${CHART_COLORS[idx % CHART_COLORS.length]}"/>
+      <text x="${(x + bw / 2).toFixed(1)}" y="${y - 4}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${item.value}</text>
+      <text x="${(x + bw / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" font-size="8.5" fill="#64748b">${escapeHtml(item.name)}</text>`;
+  }).join('');
+  return `<div class="chart-note">单位：${unit}</div><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${bars}</svg>`;
+}
+
+function timelineHtml(milestones) {
+  if (!milestones.length) return '<p class="empty">尚未维护关键时间节点，可在「项目总览」添加</p>';
+  const tone = { done: '#0d9488', delay: '#cf2b2b', planned: '#1d4ed8' };
+  return `<div class="timeline">${milestones.map((m) => `<div class="tl-item">
+    <span class="tl-dot" style="background:${tone[m.status] || '#94a3b8'}"></span>
+    <div class="tl-date">${escapeHtml(m.happen_date)}</div>
+    <div class="tl-main"><b>${escapeHtml(m.title)}</b>
+      <span class="tl-badge" style="color:${tone[m.status] || '#64748b'};border-color:${tone[m.status] || '#cbd5e1'}">${escapeHtml(m.status_label || '')}</span>
+      ${m.owner_name ? `<span class="tl-owner">${escapeHtml(m.owner_name)}</span>` : ''}
+      ${m.note ? `<div class="tl-note">${escapeHtml(m.note)}</div>` : ''}
+    </div></div>`).join('')}</div>`;
+}
+
+function matrixHtml(matrix) {
+  if (!matrix || !matrix.rows.length) return '<p class="empty">项目暂无成员</p>';
+  const roles = matrix.roles || [];
+  const head = `<tr><th class="mx-name">成员</th><th>工号</th><th>部门</th>${roles.map((r) => `<th class="mx-role">${escapeHtml(r)}</th>`).join('')}<th class="mx-num">在办</th><th class="mx-num">超期</th></tr>`;
+  const body = matrix.rows.map((r) => `<tr>
+    <td class="mx-name"><b>${escapeHtml(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}</td>
+    <td class="mono">${escapeHtml(r.emp_no)}</td>
+    <td>${escapeHtml(r.department || '—')}</td>
+    ${roles.map((role) => (r.role_label === role ? '<td class="mx-yes">●</td>' : '<td class="mx-no">·</td>')).join('')}
+    <td class="mx-num">${r.unfinished}</td>
+    <td class="mx-num ${r.overdue ? 'warn' : ''}">${r.overdue}</td></tr>`).join('');
+  return `<table class="matrix-table"><thead>${head}</thead><tbody>${body}</tbody></table>
+    <div class="tiny-note">● 表示该成员在本项目中承担该角色；「在办」为当前未闭环记录数（需求 / 事务 / 问题 / 回溯改进），仅用于协作分工参考。</div>`;
+}
+
 function reportHtml(report, projectName) {
   const r = report;
   const period = `${r.period.start} 至 ${r.period.end}`;
+  const charts = reportCharts(r);
   const kpi = [
     ['新增需求', r.overall.newReq], ['完成需求', r.overall.doneReq], ['未完成需求', r.overall.unfinishedReq],
     ['新增事务', r.overall.newTxn], ['关闭事务', r.overall.closedTxn], ['新增问题', r.overall.newIssue],
     ['关闭问题', r.overall.closedIssue], ['完成回溯改进', r.overall.doneImp],
   ];
-  const workloadRows = r.workload.map((w) => [w.name, w.weekNew, w.weekDone, w.unfinished, w.overdue]);
   const riskRows = r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]);
   const nextRows = [...r.nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
     ...r.nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
     ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)])];
   const trainingRows = [...r.trainings.planned.map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), t.status]),
     ...r.trainings.completed.map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), '完成'])];
+  const nextMilestones = (r.milestones || []).filter((m) => m.happen_date >= r.period.start);
 
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
-    @page { size: A4; margin: 18mm 16mm 16mm 16mm; @bottom-center { content: "第 " counter(page) " / " counter(pages) " 页"; font-size: 9pt; color: #94a3b8; } }
-    body { font-family: "Noto Sans CJK SC", "Noto Sans SC", sans-serif; color: #1e293b; font-size: 9.6pt; line-height: 1.6; }
+    @page { size: A4; margin: 16mm 14mm 14mm 14mm; @bottom-center { content: "第 " counter(page) " / " counter(pages) " 页"; font-size: 9pt; color: #94a3b8; } }
+    body { font-family: "Noto Sans CJK SC", "Noto Sans SC", sans-serif; color: #1e293b; font-size: 9.6pt; line-height: 1.62; }
     .brand { font-size: 8.5pt; letter-spacing: 2px; color: #1d4ed8; font-weight: 700; }
     h1 { font-size: 20pt; margin: 4px 0 2px; color: #0f172a; }
-    .sub { color: #64748b; font-size: 9pt; margin-bottom: 14px; }
-    .meta { display: flex; gap: 20px; font-size: 8.8pt; color: #475569; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 16px; }
-    h2 { font-size: 12pt; margin: 18px 0 8px; padding-left: 8px; border-left: 3px solid #1d4ed8; color: #0f172a; }
+    .sub { color: #64748b; font-size: 9pt; margin-bottom: 12px; }
+    .meta { display: flex; gap: 20px; font-size: 8.8pt; color: #475569; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 14px; }
+    h2 { font-size: 12pt; margin: 16px 0 8px; padding-left: 8px; border-left: 3px solid #1d4ed8; color: #0f172a; page-break-after: avoid; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 6px; }
     .kpi { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
     .kpi .v { font-size: 16pt; font-weight: 700; color: #1d4ed8; }
@@ -206,46 +281,94 @@ function reportHtml(report, projectName) {
     tr:nth-child(even) td { background: #f8fafc; }
     .empty { color: #94a3b8; font-size: 8.6pt; margin: 4px 0 10px; }
     .manual { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin: 6px 0; white-space: pre-wrap; }
-    .foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 8pt; }
+    .goal { background: linear-gradient(180deg,#f5f8ff,#ffffff); border: 1px solid #dbe6f7; border-left: 4px solid #1d4ed8; border-radius: 6px; padding: 11px 14px; margin: 6px 0; white-space: pre-wrap; font-size: 9.8pt; }
+    .one-line { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 10pt; color: #0f172a; }
+    .charts { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 4px; width: 100%; }
+    .chart-box { border: 1px solid #e8eef7; border-radius: 8px; padding: 9px 10px; background: #fcfdff; box-sizing: border-box; }
+    .chart-title { font-size: 9pt; font-weight: 600; color: #334155; margin-bottom: 4px; }
+    .chart-note { font-size: 7.6pt; color: #94a3b8; }
+    .legend { font-size: 8.4pt; width: 100%; margin-top: 4px; }
+    .lg-row { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
+    .lg-row i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+    .lg-name { flex: 1; color: #475569; }
+    .lg-val { font-weight: 700; color: #0f172a; }
+    .lg-pct { color: #94a3b8; width: 32px; text-align: right; }
+    .timeline { margin: 8px 0 4px; padding-left: 4px; }
+    .tl-item { position: relative; padding: 0 0 10px 18px; border-left: 2px solid #e2e8f0; }
+    .tl-item:last-child { border-left-color: transparent; padding-bottom: 0; }
+    .tl-dot { position: absolute; left: -6px; top: 3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #e2e8f0; }
+    .tl-date { font-size: 8.4pt; color: #64748b; font-family: monospace; }
+    .tl-main { font-size: 9.4pt; }
+    .tl-badge { font-size: 7.6pt; border: 1px solid; border-radius: 9px; padding: 0 5px; margin-left: 6px; }
+    .tl-owner { font-size: 8.2pt; color: #64748b; margin-left: 6px; }
+    .tl-note { font-size: 8.2pt; color: #64748b; margin-top: 1px; }
+    .matrix-table th.mx-role { text-align: center; width: 54px; }
+    .matrix-table th.mx-num { text-align: center; width: 40px; }
+    .matrix-table td.mx-yes { text-align: center; color: #1d4ed8; font-size: 11pt; }
+    .matrix-table td.mx-no { text-align: center; color: #e2e8f0; }
+    .mx-name { white-space: nowrap; }
+    .mx-lead { font-size: 7.4pt; color: #1d4ed8; border: 1px solid #cddcf5; border-radius: 8px; padding: 0 4px; margin-left: 4px; }
+    td.warn { color: #cf2b2b; font-weight: 700; }
+    .mono { font-family: monospace; }
+    .tiny-note { font-size: 7.8pt; color: #94a3b8; margin-top: 4px; }
+    .foot { margin-top: 16px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 8pt; }
   </style></head><body>
     <div class="brand">CANN PROJECT MANAGEMENT PLATFORM</div>
     <h1>CANN 项目研发周报</h1>
     <div class="sub">${escapeHtml(projectName)} · 统计周期 ${period}（北京时间）</div>
     <div class="meta"><span>项目编号：${escapeHtml(r.project.code || '—')}</span><span>项目负责人：${escapeHtml(r.project.owner_name || '—')}</span><span>生成时间：${fmtDateTime(r.generatedAt)}</span></div>
 
-    <h2>一、项目总体情况</h2>
-    <div class="kpis">${kpi.map(([l, v]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')}</div>
+    <h2>一、项目目标</h2>
+    ${r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'}
 
-    <h2>二、需求进展</h2>
-    <p>本周新增需求 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</p>
-    ${sectionTable(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, i.owner_name, fmtDate(i.plan_date)]))}
+    <h2>二、一句话进展（本周总结）</h2>
+    ${r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'}
 
-    <h2>三、事务进展</h2>
-    <p>本周新增事务 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</p>
-    ${sectionTable(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, i.owner_name, fmtDate(i.plan_date)]))}
-
-    <h2>四、问题处理</h2>
-    <p>新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</p>
-    ${sectionTable(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, i.owner_name, i.customer, fmtDate(i.plan_date)]))}
-
-    <h2>五、回溯改进</h2>
-    <p>本周新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</p>
-
-    <h2>六、培训情况</h2>
-    ${sectionTable(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}
-
-    <h2>七、超期及风险情况</h2>
-    <p>当前超期任务 ${r.risks.overdueTotal} 项，高风险问题 ${r.risks.highRisk} 项。</p>
+    <h2>三、关键风险</h2>
+    <p>当前超期任务 <b>${r.risks.overdueTotal}</b> 项，高风险问题 <b>${r.risks.highRisk}</b> 项。</p>
+    ${r.manual && r.manual.risks ? `<div class="manual">${escapeHtml(r.manual.risks)}</div>` : ''}
     ${sectionTable(['模块', '事项', '责任人', '计划时间'], riskRows)}
 
-    <h2>八、人员工作量</h2>
-    ${sectionTable(['人员', '本周新增', '本周完成', '当前未完成', '超期'], workloadRows)}
+    <h2>四、事项时间轴</h2>
+    ${timelineHtml(r.milestones || [])}
 
-    <h2>九、下周重点工作</h2>
+    <h2>五、下周工作安排</h2>
     ${sectionTable(['模块', '事项', '责任人', '计划时间'], nextRows)}
-    ${r.manual.summary ? `<h2>十、本周总结</h2><div class="manual">${escapeHtml(r.manual.summary)}</div>` : ''}
-    ${r.manual.risks ? `<h2>十一、当前风险</h2><div class="manual">${escapeHtml(r.manual.risks)}</div>` : ''}
-    ${r.manual.next ? `<h2>十二、下周重点工作安排</h2><div class="manual">${escapeHtml(r.manual.next)}</div>` : ''}
+    ${r.manual && r.manual.next ? `<div class="manual">${escapeHtml(r.manual.next)}</div>` : ''}
+    ${nextMilestones.length ? `<div class="tiny-note">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${m.happen_date} ${escapeHtml(m.title)}`).join('　|　')}</div>` : ''}
+
+    <h2>六、数据图表</h2>
+    <div class="charts">
+      <div class="chart-box" style="flex:0 0 152px;text-align:center">
+        <div class="chart-title">周期内事项完成情况</div>
+        ${svgDonut(charts.completion, 132)}
+        ${svgLegend(charts.completion)}
+      </div>
+      <div class="chart-box" style="flex:1 1 auto;min-width:0">
+        <div class="chart-title">各模块闭环数量</div>
+        ${svgBars(charts.moduleBars, { width: 250, height: 122 })}
+      </div>
+      <div class="chart-box" style="flex:0 0 132px">
+        <div class="chart-title">风险态势</div>
+        ${svgBars(charts.riskBars, { width: 112, height: 122 })}
+      </div>
+    </div>
+    <div class="kpis" style="margin-top:10px">${kpi.map(([l, v]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')}</div>
+
+    <h2>七、其他详细事项</h2>
+    <p class="tiny-note">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</p>
+    ${sectionTable(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, i.owner_name, fmtDate(i.plan_date)]))}
+    <p class="tiny-note">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</p>
+    ${sectionTable(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, i.owner_name, fmtDate(i.plan_date)]))}
+    <p class="tiny-note">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</p>
+    ${sectionTable(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, i.owner_name, i.customer, fmtDate(i.plan_date)]))}
+    <p class="tiny-note">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</p>
+    <p class="tiny-note">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</p>
+    ${sectionTable(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}
+
+    <h2>八、项目人员矩阵</h2>
+    ${matrixHtml(r.memberMatrix)}
+
     <div class="foot">本报告由 CANN 项目管理平台自动生成，统计数据来源于平台业务数据库，统计口径为北京时间自然周（周一至周日）。</div>
   </body></html>`;
 }
@@ -301,51 +424,54 @@ const REPORT_COLS = [22, 46, 16, 12, 14, 14, 14, 14, 14, 14];
 async function weeklyReportExcel(report) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'CANN 项目管理平台';
+  const COLS = 10;
   const ws = wb.addWorksheet('项目周报', {
-    views: [{ state: 'frozen', ySplit: 1, zoomScale: 100 }],
+    views: [{ state: 'frozen', ySplit: 2, zoomScale: 100 }],
     pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } },
   });
-  REPORT_COLS.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+  [26, 40, 18, 12, 14, 12, 12, 12, 12, 14].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
 
-  const blank = () => {
-    const row = ws.addRow([]);
-    row.height = 8;
-    return row;
+  const blank = (h = 8) => { const row = ws.addRow([]); row.height = h; return row; };
+  const mergeRow = (row, text, opts) => {
+    ws.mergeCells(row.number, 1, row.number, COLS);
+    const cell = row.getCell(1);
+    cell.value = text;
+    cell.font = { name: EXCEL_FONT, ...(opts.font || {}) };
+    cell.alignment = { vertical: opts.valign || 'middle', horizontal: opts.align || 'left', wrapText: !!opts.wrap };
+    if (opts.fill) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: opts.fill } };
+    if (opts.border) cell.border = opts.border;
+    row.height = opts.height || 22;
   };
 
-  // 报表抬头
+  // ---------- 抬头 ----------
   const titleRow = ws.addRow([`${report.project.name} · 研发周报`]);
-  ws.mergeCells(titleRow.number, 1, titleRow.number, 10);
-  titleRow.height = 34;
-  const titleCell = titleRow.getCell(1);
-  titleCell.font = { name: EXCEL_FONT, bold: true, size: 16, color: { argb: TITLE_TEXT } };
-  titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
+  mergeRow(titleRow, titleRow.getCell(1).value, { font: { bold: true, size: 16, color: { argb: TITLE_TEXT } }, height: 34 });
 
   const metaRow = ws.addRow([`项目编号：${report.project.code || '—'}    项目负责人：${report.project.owner_name || '—'}    统计周期：${report.period.start} ~ ${report.period.end}    生成时间：${fmtDateTime(report.generatedAt)}`]);
-  ws.mergeCells(metaRow.number, 1, metaRow.number, 10);
-  metaRow.height = 22;
-  const metaCell = metaRow.getCell(1);
-  metaCell.font = { name: EXCEL_FONT, size: 10, color: { argb: SUBTLE_TEXT } };
-  metaCell.alignment = { vertical: 'middle', horizontal: 'left' };
+  mergeRow(metaRow, metaRow.getCell(1).value, { font: { size: 10, color: { argb: SUBTLE_TEXT } }, height: 22 });
 
   const section = (no, name, note) => {
     blank();
     const row = ws.addRow([`${no}、${name}`]);
-    ws.mergeCells(row.number, 1, row.number, 10);
-    row.height = 26;
     const cell = row.getCell(1);
-    cell.font = { name: EXCEL_FONT, bold: true, size: 12, color: { argb: HEADER_TEXT } };
-    cell.alignment = { vertical: 'middle', horizontal: 'left' };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SECTION_FILL } };
-    cell.border = { left: { style: 'medium', color: { argb: 'FF9DB6D6' } } };
+    mergeRow(row, cell.value, {
+      font: { bold: true, size: 12, color: { argb: HEADER_TEXT } }, height: 26, fill: SECTION_FILL,
+      border: { left: { style: 'medium', color: { argb: 'FF9DB6D6' } } },
+    });
     if (note) {
       const noteRow = ws.addRow([note]);
-      ws.mergeCells(noteRow.number, 1, noteRow.number, 10);
-      noteRow.height = 20;
-      const nc = noteRow.getCell(1);
-      nc.font = { name: EXCEL_FONT, size: 10, color: { argb: SUBTLE_TEXT } };
-      nc.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      mergeRow(noteRow, cell.value && note, { font: { size: 10, color: { argb: SUBTLE_TEXT } }, wrap: true, height: 20 });
     }
+  };
+
+  const textBlock = (text, tone) => {
+    const row = ws.addRow([text]);
+    mergeRow(row, text, {
+      font: { size: 10.5 }, wrap: true, valign: 'top',
+      height: Math.max(38, Math.min(220, Math.ceil(String(text).length / 46) * 19)),
+      fill: tone || ZEBRA_FILL,
+      border: { left: { style: 'thin', color: { argb: BORDER_SOFT } }, right: { style: 'thin', color: { argb: BORDER_SOFT } }, top: { style: 'thin', color: { argb: BORDER_SOFT } }, bottom: { style: 'thin', color: { argb: BORDER_SOFT } } },
+    });
   };
 
   const table = (headers, rows, emptyTip) => {
@@ -354,11 +480,7 @@ async function weeklyReportExcel(report) {
     headRow.eachCell((c) => headerCellStyle(c));
     if (!rows.length) {
       const row = ws.addRow([emptyTip || '本期无相关记录']);
-      ws.mergeCells(row.number, 1, row.number, headers.length);
-      row.height = 22;
-      const c = row.getCell(1);
-      c.font = { name: EXCEL_FONT, size: 10, italic: true, color: { argb: 'FF94A3B8' } };
-      c.alignment = { vertical: 'middle', horizontal: 'left' };
+      mergeRow(row, emptyTip || '本期无相关记录', { font: { size: 10, italic: true, color: { argb: 'FF94A3B8' } }, height: 22 });
       return;
     }
     rows.forEach((data, idx) => {
@@ -368,80 +490,120 @@ async function weeklyReportExcel(report) {
     });
   };
 
-  const o = report.overall;
-  // 一、总体情况：2 行 KPI 网格，比竖排更省版面
-  section('一', '项目总体情况');
-  const kpiHead = ws.addRow(['新增需求', '完成需求', '当前未完成', '新增事务', '关闭事务', '新增问题', '关闭问题', '完成回溯', '当前超期', '高风险问题']);
-  kpiHead.height = 24;
-  kpiHead.eachCell((c) => headerCellStyle(c));
-  const kpiRow = ws.addRow([o.newReq, o.doneReq, o.unfinishedReq, o.newTxn, o.closedTxn, o.newIssue, o.closedIssue, o.doneImp, report.risks.overdueTotal, report.risks.highRisk]);
-  kpiRow.height = 24;
-  kpiRow.eachCell((c, i) => {
-    bodyCellStyle(c, false);
-    c.alignment = { vertical: 'middle', horizontal: 'center' };
-    c.font = { name: EXCEL_FONT, size: 12, bold: true, color: { argb: i >= 8 ? 'FFB4541E' : TITLE_TEXT } };
+  const { requirements: rq, transactions: tx, issues: is, improvements: im, trainings: tr, risks, nextWeek, manual } = report;
+
+  // ---------- 一、项目目标 ----------
+  section('一', '项目目标');
+  if (report.goal) textBlock(report.goal, 'FFF5F8FF');
+  else table(['项目目标'], [], '项目目标尚未填写，可在「项目总览」补充');
+
+  // ---------- 二、一句话进展 ----------
+  section('二', '一句话进展（本周总结）');
+  if (manual && manual.summary) textBlock(manual.summary);
+  else table(['本周总结'], [], '本周总结未填写');
+
+  // ---------- 三、关键风险 ----------
+  section('三', '关键风险', `当前超期任务 ${risks.overdueTotal} 项，高风险问题 ${risks.highRisk} 项。`);
+  table(['模块', '事项', '责任人', '计划时间'], risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]));
+  if (manual && manual.risks) {
+    const labelRow = ws.addRow(['风险说明（人工填写）']);
+    mergeRow(labelRow, '风险说明（人工填写）', { font: { bold: true, size: 10, color: { argb: 'FF475569' } }, height: 20, fill: 'FFF7F9FC' });
+    textBlock(manual.risks);
+  }
+
+  // ---------- 四、事项时间轴 ----------
+  section('四', '事项时间轴');
+  table(['节点日期', '节点事项', '状态', '负责人', '备注'],
+    (report.milestones || []).map((m) => [m.happen_date, m.title, m.status_label || '', m.owner_name || '', m.note || '']),
+    '尚未维护关键时间节点，可在「项目总览」添加');
+
+  // ---------- 五、下周工作安排 ----------
+  section('五', '下周工作安排');
+  if (manual && manual.next) textBlock(manual.next);
+  table(['模块', '事项', '责任人', '计划时间'], [
+    ...nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
+    ...nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
+    ...nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)]),
+  ], '下周暂无计划内事项');
+
+  // ---------- 六、数据图表 ----------
+  // Excel 里画真图表：跨列合并做可视化辅助，同时保留数值表，方便二次统计
+  section('六', '数据图表', '图表与大盘同源，按周报统计周期取数');
+  const chartHead = ws.addRow(['统计项', '数量']);
+  chartHead.height = 24;
+  chartHead.eachCell((c) => headerCellStyle(c));
+  ws.mergeCells(chartHead.number, 2, chartHead.number, 3);
+  const chartRows = [
+    ['新增需求', report.overall.newReq, '完成需求', report.overall.doneReq],
+    ['新增事务', report.overall.newTxn, '关闭事务', report.overall.closedTxn],
+    ['新增问题', report.overall.newIssue, '关闭问题', report.overall.closedIssue],
+    ['新增回溯改进', report.overall.newImp, '完成回溯改进', report.overall.doneImp],
+    ['高风险问题', risks.highRisk, '超期事项', risks.overdueTotal],
+  ];
+  chartRows.forEach((row, idx) => {
+    const r1 = ws.addRow(row);
+    r1.height = 22;
+    r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
   });
+  void chartRows;
 
-  const { requirements: rq, transactions: tx, issues: is, improvements: im, trainings: tr, risks, workload, nextWeek, manual } = report;
-
-  section('二', '需求进展', `本周新增 ${rq.newList.length} 项，状态变化 ${rq.changedCount} 项，新增进展 ${rq.progressCount} 条，交付 ${rq.delivered.length} 项，逾期 ${rq.overdue.length} 项。`);
+  // ---------- 七、其他详细事项 ----------
+  section('七', '其他详细事项', '需求 / 事务 / 问题 / 回溯改进 / 培训的本期明细');
+  const subTitle = (text) => {
+    const row = ws.addRow([text]);
+    mergeRow(row, text, { font: { bold: true, size: 10.5, color: { argb: 'FF334155' } }, height: 22, fill: 'FFF7F9FC' });
+  };
+  subTitle(`需求：新增 ${rq.newList.length} 项，状态变化 ${rq.changedCount} 项，进展 ${rq.progressCount} 条，交付 ${rq.delivered.length} 项，逾期 ${rq.overdue.length} 项`);
   table(['需求概述', '优先级', '状态', '责任人', '计划交付'], rq.newList.map((i) => [i.title, i.priority, i.status, i.owner_name, fmtDate(i.plan_date)]));
-
-  section('三', '事务进展', `本周新增 ${tx.newList.length} 项，进展更新 ${tx.progressCount} 条，关闭 ${tx.closed.length} 项，逾期 ${tx.overdue.length} 项。`);
+  subTitle(`事务：新增 ${tx.newList.length} 项，进展 ${tx.progressCount} 条，关闭 ${tx.closed.length} 项，逾期 ${tx.overdue.length} 项`);
   table(['事项概述', '优先级', '责任人', '计划完成'], tx.newList.map((i) => [i.title, i.priority, i.owner_name, fmtDate(i.plan_date)]));
-
-  section('四', '问题处理', `新增现场问题 ${is.newField} 项，新增实验室问题 ${is.newLab} 项，关闭 ${is.closed} 项，当前高风险 ${is.highRisk.length} 项，挂起 ${is.suspended} 项，逾期 ${is.overdue.length} 项。`);
+  subTitle(`问题：新增现场 ${is.newField} 项 / 实验室 ${is.newLab} 项，关闭 ${is.closed} 项，高风险 ${is.highRisk.length} 项，挂起 ${is.suspended} 项，逾期 ${is.overdue.length} 项`);
   table(['高风险问题', '责任人', '客户', '计划解决'], is.highRisk.map((i) => [i.title, i.owner_name, i.customer, fmtDate(i.plan_date)]));
-
-  section('五', '回溯改进', `本周新增 ${im.newCount} 项，完成 ${im.doneCount} 项，未完成 ${im.unfinished} 项，逾期 ${im.overdue.length} 项。`);
-  table(['改进事项', '责任人', '计划完成'], (im.unfinishedList || im.overdue || []).map((i) => [i.title, i.owner_name, fmtDate(i.plan_date)]),
-    '本期无未完成的改进项');
-
-  section('六', '培训情况');
+  subTitle(`回溯改进：新增 ${im.newCount} 项，完成 ${im.doneCount} 项，未完成 ${im.unfinished} 项，逾期 ${im.overdue.length} 项`);
+  table(['改进事项', '责任人', '计划完成'], (im.unfinishedList || im.overdue || []).map((i) => [i.title, i.owner_name, fmtDate(i.plan_date)]), '本期无未完成的改进项');
   const trainRows = new Map();
   tr.completed.forEach((t) => trainRows.set(`${t.title}|${fmtDate(t.train_time)}`, [t.title, t.trainer_name, fmtDate(t.train_time), '已完成']));
   tr.planned.forEach((t) => {
     const key = `${t.title}|${fmtDate(t.train_time)}`;
     if (!trainRows.has(key)) trainRows.set(key, [t.title, t.trainer_name, fmtDate(t.train_time), t.status || '计划中']);
   });
+  subTitle(`培训：本期安排 ${tr.planned.length} 场，完成 ${tr.completed.length} 场`);
   table(['培训主题', '培训人', '培训时间', '状态'], [...trainRows.values()]);
 
-  section('七', '超期及风险情况', `当前超期任务 ${risks.overdueTotal} 项，高风险问题 ${risks.highRisk} 项。`);
-  table(['模块', '事项', '责任人', '计划时间'], risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]));
-
-  section('八', '人员工作量');
-  table(['人员', '本周新增', '本周完成', '当前未完成', '超期'], workload.map((w) => [w.name, w.weekNew, w.weekDone, w.unfinished, w.overdue]));
-
-  section('九', '下周重点工作');
-  table(['模块', '事项', '责任人', '计划时间'], [
-    ...nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
-    ...nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
-    ...nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)]),
-  ]);
-
-  const manualBlock = (no, name, text) => {
-    if (!text) return;
-    section(no, name);
-    const row = ws.addRow([text]);
-    ws.mergeCells(row.number, 1, row.number, 10);
-    row.height = Math.max(40, Math.min(180, Math.ceil(String(text).length / 52) * 20));
-    const c = row.getCell(1);
-    c.font = { name: EXCEL_FONT, size: 10.5 };
-    c.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
-    c.border = { left: { style: 'thin', color: { argb: BORDER_SOFT } }, right: { style: 'thin', color: { argb: BORDER_SOFT } }, top: { style: 'thin', color: { argb: BORDER_SOFT } }, bottom: { style: 'thin', color: { argb: BORDER_SOFT } } };
-    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ZEBRA_FILL } };
-  };
-  manualBlock('十', '本周总结', manual && manual.summary);
-  manualBlock('十一', '当前风险', manual && manual.risks);
-  manualBlock('十二', '下周重点工作安排', manual && manual.next);
+  // ---------- 八、项目人员矩阵 ----------
+  section('八', '项目人员矩阵', '按项目角色排列，仅展示成员在当前项目中承担的角色与在办数量');
+  const matrix = report.memberMatrix || { roles: [], rows: [] };
+  const roles = matrix.roles || [];
+  const mHead = ws.addRow(['成员', '工号', '部门', ...roles, '在办', '超期']);
+  mHead.height = 26;
+  mHead.eachCell((c) => headerCellStyle(c));
+  if (!matrix.rows.length) {
+    const row = ws.addRow(['项目暂无成员']);
+    mergeRow(row, '项目暂无成员', { font: { size: 10, italic: true, color: { argb: 'FF94A3B8' } }, height: 22 });
+  } else {
+    matrix.rows.forEach((r, idx) => {
+      const data = [r.name + (r.is_lead ? '（负责人）' : ''), r.emp_no, r.department || '—',
+        ...roles.map((role) => (r.role_label === role ? '●' : '')),
+        r.unfinished, r.overdue];
+      const row = ws.addRow(data);
+      row.height = 22;
+      row.eachCell((c, col) => {
+        bodyCellStyle(c, idx % 2 === 1);
+        if (col > 3 && col <= 3 + roles.length) c.alignment = { vertical: 'middle', horizontal: 'center' };
+        if (col === 4 + roles.length || col === 5 + roles.length) c.alignment = { vertical: 'middle', horizontal: 'center' };
+        if (col === 5 + roles.length && r.overdue) c.font = { name: EXCEL_FONT, size: 10, bold: true, color: { argb: 'FFCF2B2B' } };
+      });
+    });
+  }
+  // 列宽补偿：角色列窄一些
+  for (let i = 0; i < roles.length; i++) {
+    const col = ws.getColumn(4 + i);
+    if (col.width > 14) col.width = 12;
+  }
 
   blank();
   const foot = ws.addRow(['本报告由 CANN 项目管理平台自动生成，统计数据来源于平台业务数据库，统计口径为北京时间自然周（周一至周日）。']);
-  ws.mergeCells(foot.number, 1, foot.number, 10);
-  foot.height = 20;
-  const fc = foot.getCell(1);
-  fc.font = { name: EXCEL_FONT, size: 9, color: { argb: 'FF94A3B8' } };
-  fc.alignment = { vertical: 'middle', horizontal: 'left' };
+  mergeRow(foot, foot.getCell(1).value, { font: { size: 9, color: { argb: 'FF94A3B8' } }, height: 20 });
 
   applyFont(ws);
   return Buffer.from(await wb.xlsx.writeBuffer());

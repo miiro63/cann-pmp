@@ -1,6 +1,7 @@
 'use strict';
 const { db } = require('../db');
 const { alertInfo, isDone, beijingDayKey } = require('./alerts');
+const projectplan = require('./projectplan');
 
 const DONE_STATUS = {
   requirements: ['已交付', '关闭'],
@@ -257,6 +258,90 @@ function beijingRange(startDate, endDate) {
   return { startISO: start.toISOString(), endISO: end.toISOString() };
 }
 
+/**
+ * 项目人员矩阵：行=成员，列=项目内角色，单元格=该成员在该角色下的在办 / 超期数量。
+ * 数量口径取当前未完成记录（周报关注「谁还欠着什么」），不做工作量排名。
+ */
+function memberMatrix(projectId, roles) {
+  const members = db.prepare(`SELECT m.user_id, m.role_label, m.role_in_project, m.created_at,
+      u.name, u.emp_no, u.department, u.role
+    FROM project_members m JOIN users u ON u.id=m.user_id
+    WHERE m.project_id=? ORDER BY m.role_in_project DESC, u.name`).all(projectId);
+  const roleNames = roles.map((r) => r.name);
+  const settings = db.prepare('SELECT soon_days FROM project_settings WHERE project_id=?').get(projectId);
+  const soonDays = settings?.soon_days ?? 7;
+  const now = new Date();
+
+  // 每个人当前未完成的记录数（按模块），用于角色列的「在办」总量
+  const load = db.prepare(`SELECT * FROM requirements WHERE project_id=? AND deleted_at IS NULL`).all(projectId);
+  const personLoad = new Map();
+  const add = (emp, module, overdue) => {
+    if (!emp) return;
+    if (!personLoad.has(emp)) personLoad.set(emp, { total: 0, overdue: 0, modules: {} });
+    const p = personLoad.get(emp);
+    p.total += 1;
+    if (overdue) p.overdue += 1;
+    p.modules[module] = (p.modules[module] || 0) + 1;
+  };
+  for (const rows of [load]) {
+    for (const r of rows) add(r.owner_emp_no, 'requirements', alertInfo('requirements', r, soonDays, now).level === 'overdue');
+  }
+  const txns = db.prepare('SELECT * FROM transactions WHERE project_id=? AND deleted_at IS NULL').all(projectId);
+  for (const r of txns) {
+    if (!isDone('transactions', r.status)) add(r.lab_owner_emp_no || r.site_tracker_emp_no, 'transactions', alertInfo('transactions', r, soonDays, now).level === 'overdue');
+  }
+  const isss = db.prepare('SELECT * FROM issues WHERE project_id=? AND deleted_at IS NULL').all(projectId);
+  for (const r of isss) if (!isDone('issues', r.status)) add(r.owner_emp_no, 'issues', alertInfo('issues', r, soonDays, now).level === 'overdue');
+  const imps = db.prepare('SELECT * FROM improvements WHERE project_id=? AND deleted_at IS NULL').all(projectId);
+  for (const r of imps) if (!isDone('improvements', r.status)) add(r.owner_emp_no, 'improvements', alertInfo('improvements', r, soonDays, now).level === 'overdue');
+
+  const rows = members.map((m) => {
+    const p = personLoad.get(m.emp_no) || { total: 0, overdue: 0, modules: {} };
+    return {
+      user_id: m.user_id,
+      name: m.name,
+      emp_no: m.emp_no,
+      department: m.department || '',
+      role_label: m.role_label || '',
+      role_in_project: m.role_in_project,
+      is_lead: m.role_in_project === 'admin',
+      unfinished: p.total,
+      overdue: p.overdue,
+      modules: p.modules,
+    };
+  });
+  // 角色列按出现顺序排列；成员身上出现但配置表里没有的角色也补进来，避免矩阵缺列
+  const used = rows.map((r) => r.role_label).filter(Boolean);
+  const columns = [...new Set([...roleNames, ...used])];
+  return { roles: columns, rows, assigned: rows.filter((r) => r.role_label).length, total: rows.length };
+}
+
+/** 周报图表：整体完成度、模块对比、风险等级分布（不含人员工作量） */
+function reportCharts(report) {
+  const o = report.overall;
+  const is = report.issues;
+  const doneTotal = o.doneReq + o.closedTxn + o.closedIssue + o.doneImp;
+  const newTotal = o.newReq + o.newTxn + o.newIssue + o.newImp;
+  return {
+    completion: [
+      { name: '已闭环', value: doneTotal },
+      { name: '仍在推进', value: Math.max(0, newTotal - doneTotal) },
+    ],
+    moduleBars: [
+      { name: '关键需求', value: o.doneReq, newCount: o.newReq },
+      { name: '事务跟踪', value: o.closedTxn, newCount: o.newTxn },
+      { name: '问题', value: o.closedIssue, newCount: o.newIssue },
+      { name: '回溯改进', value: o.doneImp, newCount: o.newImp },
+    ],
+    riskBars: [
+      { name: '高风险', value: is.highRisk.length },
+      { name: '超期事项', value: report.risks.overdueTotal },
+      { name: '挂起事项', value: is.suspended },
+    ],
+    milestones: (report.milestones || []).map((m) => ({ name: m.title, date: m.happen_date, status: m.status })),
+  };
+}
+
 function inRange(iso, startISO, endISO) {
   return !!iso && iso >= startISO && iso < endISO;
 }
@@ -307,12 +392,19 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
   const planNextWeek = (rows, field = 'plan_date') => rows.filter((r) => r[field] && r[field] >= nwStartISO && r[field] < nwEndISO);
 
   const workload = workloadRows(projectId, 'primary');
+  void workload; // 周报不再呈现人员工作量，此处保留调用仅为兼容旧报表 JSON 结构
+
+  const projectPlan = projectplan.projectPlan(projectId);
 
   return {
     project: { id: project.id, name: project.name, code: project.code, owner_name: project.owner_name },
     period: { start: startDate, end: endDate },
     generatedAt: new Date().toISOString(),
     manual,
+    goal: projectPlan.goal,
+    goal_updated_at: projectPlan.goal_updated_at,
+    milestones: projectPlan.milestones,
+    memberMatrix: memberMatrix(projectId, projectPlan.roles),
     overall: {
       newReq: newReq.length,
       doneReq: requirements.filter((r) => doneReqIds.has(r.id)).length,
@@ -322,6 +414,7 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
       newIssue: newIssue.length,
       closedIssue: issues.filter((r) => doneIssueIds.has(r.id)).length,
       doneImp: improvements.filter((r) => doneImpIds.has(r.id)).length,
+      newImp: newImp.length,
     },
     requirements: {
       newList: newReq.map((r) => ({ title: r.title, priority: r.priority, status: r.status, owner_name: r.owner_name, plan_date: r.plan_date })),
@@ -375,4 +468,4 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
   };
 }
 
-module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange };
+module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix, reportCharts };

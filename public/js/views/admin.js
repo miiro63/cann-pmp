@@ -54,12 +54,13 @@
       try { data = await App.api.get('/admin/users', { status: state.status, keyword: state.keyword }); }
       catch (e) { box.innerHTML = U.emptyState('加载失败', e.message); return; }
       const pending = data.users.filter((u) => u.status === 'pending').length;
+      const isSuper = App.state.user.role === 'super_admin';
       box.innerHTML = `<div class="table-wrap"><table class="data">
         <thead><tr><th>用户</th><th>工号</th><th>部门</th><th>角色</th><th>状态</th><th>注册时间</th><th style="text-align:right">操作</th></tr></thead>
         <tbody>${data.users.map((u) => `<tr>
           <td><div class="t-person">${avatar(u.name, 'sm')}<div><div class="nm">${esc(u.name)}</div><div class="emp">@${esc(u.username)}</div></div></div></td>
           <td><span class="t-mono">${esc(u.emp_no)}</span></td>
-          <td><span class="t-mute">${esc(u.department)}</span></td>
+          <td><span class="t-mute">${esc(u.department || '—')}</span></td>
           <td><span class="badge ${u.role === 'super_admin' ? 'b-violet' : u.role === 'admin' ? 'b-blue' : u.role === 'project_admin' ? 'b-teal' : 'b-gray'} plain">${ROLE_LABEL[u.role]}</span></td>
           <td><span class="badge ${STATUS_TONE[u.status]}">${STATUS_LABEL[u.status]}</span></td>
           <td><span class="t-mono">${fmtDate(u.created_at)}</span></td>
@@ -68,10 +69,54 @@
               <button class="btn btn-sm" data-reject="${u.id}">拒绝</button>` : ''}
             ${u.status === 'active' && u.role !== 'super_admin' ? `<button class="btn btn-sm" data-toggle="${u.id}">禁用</button>` : ''}
             ${u.status === 'disabled' ? `<button class="btn btn-sm" data-toggle="${u.id}">启用</button>` : ''}
-            ${u.role !== 'super_admin' && App.state.user.role === 'super_admin' ? `<button class="btn btn-sm btn-ghost" data-role="${u.id}" data-current="${u.role}">调整角色</button>` : ''}
+            ${isSuper ? `<button class="btn btn-sm btn-ghost" data-profile="${u.id}" title="修改姓名、工号、部门">${icon('edit')}资料</button>` : ''}
+            ${u.role !== 'super_admin' && isSuper ? `<button class="btn btn-sm btn-ghost" data-role="${u.id}" data-current="${u.role}">调整角色</button>` : ''}
           </td>
         </tr>`).join('')}</tbody></table></div>
-        <div class="pager"><span class="pg-info">共 ${data.users.length} 个用户${pending ? ` · 待审批 ${pending} 人` : ''}</span></div>`;
+        <div class="pager"><span class="pg-info">共 ${data.users.length} 个用户${pending ? ` · 待审批 ${pending} 人` : ''}${isSuper ? ' · 超级管理员可修正姓名 / 工号 / 部门，历史业务记录会同步更新' : ''}</span></div>`;
+
+      box.querySelectorAll('[data-profile]').forEach((b) => {
+        b.onclick = () => {
+          const u = data.users.find((x) => x.id === b.dataset.profile);
+          U.modal({
+            title: `修改用户资料 · ${u.name}`, sub: '仅超级管理员可操作，保存后业务记录中的姓名与工号会同步更新',
+            body: `<div class="form-grid">
+              <div class="field"><label>姓名<span class="req">*</span></label><input class="input" id="pf-name" maxlength="32" value="${esc(u.name)}"></div>
+              <div class="field"><label>工号<span class="req">*</span></label><input class="input" id="pf-emp" maxlength="32" value="${esc(u.emp_no)}"></div>
+              <div class="field full"><label>部门</label><input class="input" id="pf-dept" maxlength="64" value="${esc(u.department || '')}" placeholder="如：计算产品部"></div>
+              <div class="field full"><label>用户名</label><input class="input" value="${esc(u.username)}" disabled>
+                <div class="tiny muted">用户名是登录账号，不支持修改，避免已登录会话与外部对接失效。</div></div>
+            </div>
+            ${u.role === 'super_admin' ? '<div class="auth-alert warn" style="margin-top:12px">注意：该账号是超级管理员，修改工号后请确认其他管理人已知悉。</div>' : ''}`,
+            footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">保存资料</button>',
+            onMount: (node, close) => {
+              node.querySelector('[data-x="close"]').onclick = close;
+              node.querySelector('[data-x="ok"]').onclick = async () => {
+                const payload = {
+                  name: node.querySelector('#pf-name').value.trim(),
+                  emp_no: node.querySelector('#pf-emp').value.trim(),
+                  department: node.querySelector('#pf-dept').value.trim(),
+                };
+                if (!payload.name) return U.toast('姓名不能为空', 'error');
+                if (!payload.emp_no) return U.toast('工号不能为空', 'error');
+                const ok = await U.confirmDialog({
+                  title: '确认修改用户资料',
+                  message: `将「${u.name}（${u.emp_no}）」更新为「${payload.name}（${payload.emp_no}）」？`,
+                  detail: '该用户的业务记录、进展记录、项目负责人字段会一并同步为新姓名与新工号。',
+                  confirmText: '确认修改',
+                });
+                if (!ok) return;
+                try {
+                  await App.api.patch(`/admin/users/${u.id}/profile`, payload);
+                  U.toast('用户资料已更新'); close(); load();
+                  // 改的是自己时刷新顶部显示
+                  if (u.id === App.state.user.id) { try { const me = await App.api.get('/auth/me'); App.state.user = me.user; } catch { /* ignore */ } }
+                } catch (e) { U.toast(e.message, 'error'); }
+              };
+            },
+          });
+        };
+      });
 
       box.querySelectorAll('[data-approve]').forEach((b) => {
         b.onclick = async () => {
@@ -307,35 +352,124 @@
         App.state.modulePerms = cfg.modulePermissions || [];
       }
       catch (e) { box.innerHTML = U.emptyState('无法加载成员', e.message); return; }
+      const roles = data.roles || [];
+      const roleNames = roles.map((r) => r.name);
       const shortPerms = [['perm_view', '全量'], ['perm_create', '新增'], ['perm_edit', '修改'], ['perm_delete', '删除'], ['perm_export', '导出'], ['perm_workload', '统计'], ['perm_dashboard', '大盘'], ['perm_report', '周报'], ['perm_notify', '通知'], ['perm_alert', '预警']];
+      const canManage = !!data.canManage;
+      // 按项目角色分组展示，一眼看出「谁在承担什么职责」
+      const grouped = roleNames.map((name) => ({ name, list: data.members.filter((m) => m.role_label === name) }));
+      const unassigned = data.members.filter((m) => !m.role_label);
+
       box.innerHTML = `<div class="card">
-        <div class="card-head"><h3>项目成员</h3><span class="ch-sub">共 ${data.members.length} 人 · ✓ 表示已授权</span>
-          <div class="ch-actions"><button class="btn btn-sm btn-primary" id="add-member">${icon('plus')}添加成员</button></div></div>
+        <div class="card-head"><h3>项目角色配置</h3><span class="ch-sub">项目管理员可自定义角色，用于人员矩阵与周报分组</span>
+          <div class="ch-actions"><button class="btn btn-sm" id="save-roles">${icon('check')}保存角色</button></div></div>
+        <div class="card-body">
+          <div class="role-chips" id="role-chips">
+            ${roleNames.map((name) => `<span class="role-chip">${esc(name)}
+              <span class="rc-count">${data.members.filter((m) => m.role_label === name).length}</span>
+              <button type="button" data-role-del="${esc(name)}" title="删除角色">${icon('close')}</button></span>`).join('')}
+            <span class="role-add"><input class="input" id="new-role" placeholder="新增角色名称" maxlength="24"><button class="btn btn-sm" id="add-role">${icon('plus')}添加</button></span>
+          </div>
+          <div class="tiny muted mt8">删除角色不会移除成员，只会把这些成员的职责置空；仍有成员在用的角色会被自动保留。</div>
+        </div>
+      </div>
+
+      <div class="card mt12">
+        <div class="card-head"><h3>项目成员</h3><span class="ch-sub">共 ${data.members.length} 人 · 已分配角色 ${data.members.filter((m) => m.role_label).length} 人</span>
+          <div class="ch-actions">${canManage ? `<button class="btn btn-sm btn-primary" id="add-member">${icon('plus')}添加成员</button>` : ''}</div></div>
         <div class="table-wrap"><table class="data">
-          <thead><tr><th>成员</th><th>角色</th>${shortPerms.map(([, l]) => `<th class="num" style="width:44px">${l}</th>`).join('')}<th style="text-align:right;width:126px">操作</th></tr></thead>
+          <thead><tr><th>成员</th><th>项目角色</th><th>身份</th>${shortPerms.map(([, l]) => `<th class="num" style="width:44px">${l}</th>`).join('')}<th style="text-align:right;width:150px">操作</th></tr></thead>
           <tbody>${data.members.map((m) => `<tr>
-            <td><div class="t-person">${avatar(m.name, 'sm')}<div><div class="nm">${esc(m.name)}</div><div class="emp">${esc(m.emp_no)} · ${esc(m.department)}</div></div></div></td>
+            <td><div class="t-person">${avatar(m.name, 'sm')}<div><div class="nm">${esc(m.name)}</div><div class="emp">${esc(m.emp_no)} · ${esc(m.department || '—')}</div></div></div></td>
+            <td>${m.role_label ? `<span class="badge b-blue plain">${esc(m.role_label)}</span>` : '<span class="t-mute">未分配</span>'}</td>
             <td><span class="badge ${m.role_in_project === 'admin' ? 'b-violet' : 'b-gray'} plain">${m.role_in_project === 'admin' ? '项目内管理员' : '成员'}</span>
               ${m.role !== 'user' ? `<div class="tiny muted" style="margin-top:2px">系统角色：${ROLE_LABEL[m.role] || m.role}</div>` : ''}</td>
             ${shortPerms.map(([k]) => `<td style="text-align:center">${m[k] ? `<span style="color:#0f8f68;font-weight:600">✓</span>` : '<span style="color:#cbd5e1">—</span>'}</td>`).join('')}
             <td style="text-align:right"><div class="flex" style="justify-content:flex-end;gap:2px">
+              ${canManage ? `<button class="btn btn-sm" data-role-set="${m.id}">角色</button>` : ''}
               <button class="btn btn-sm" data-edit="${m.id}">权限</button>
-              ${m.user_id !== App.state.user.id && m.role !== 'super_admin' ? `<button class="btn btn-sm btn-ghost" data-remove="${m.id}" data-name="${esc(m.name)}">移除</button>` : ''}
+              ${m.user_id !== App.state.user.id && m.role !== 'super_admin' && canManage ? `<button class="btn btn-sm btn-ghost" data-remove="${m.id}" data-name="${esc(m.name)}">移除</button>` : ''}
             </div></td></tr>`).join('')}</tbody></table></div>
-        <div class="pager"><span class="pg-info">普通用户默认仅可查看本人负责 / 参与 / 提交的记录，新增与修改需单独授权</span></div>
+        <div class="pager"><span class="pg-info">普通用户默认仅可查看本人负责 / 参与 / 提交的记录；项目管理员可配置角色与业务权限、移除成员</span></div>
       </div>`;
 
-      box.querySelector('#add-member').onclick = () => {
+      // 角色名编辑（本地暂存，点保存一次性提交）
+      let draftRoles = [...roleNames];
+      const chipsBox = box.querySelector('#role-chips');
+      const renderChips = () => {
+        chipsBox.innerHTML = `${draftRoles.map((name) => `<span class="role-chip">${esc(name)}
+            <span class="rc-count">${data.members.filter((m) => m.role_label === name).length}</span>
+            <button type="button" data-role-del="${esc(name)}" title="删除角色">${icon('close')}</button></span>`).join('')}
+          <span class="role-add"><input class="input" id="new-role" placeholder="新增角色名称" maxlength="24"><button class="btn btn-sm" id="add-role">${icon('plus')}添加</button></span>`;
+        bindChips();
+      };
+      const bindChips = () => {
+        chipsBox.querySelectorAll('[data-role-del]').forEach((b) => {
+          b.onclick = () => { draftRoles = draftRoles.filter((n) => n !== b.dataset.roleDel); renderChips(); };
+        });
+        const input = chipsBox.querySelector('#new-role');
+        const add = () => {
+          const v = input.value.trim();
+          if (!v) return;
+          if (draftRoles.includes(v)) return U.toast('角色已存在', 'error');
+          draftRoles.push(v);
+          renderChips();
+        };
+        chipsBox.querySelector('#add-role').onclick = add;
+        input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+      };
+      bindChips();
+      box.querySelector('#save-roles').onclick = async () => {
+        try {
+          const res = await App.api.put(`/projects/${pid}/roles`, { roles: draftRoles });
+          U.toast(`角色已保存（当前 ${res.roles.length} 个）`);
+          renderMembers(box);
+        } catch (e) { U.toast(e.message, 'error'); }
+      };
+
+      box.querySelectorAll('[data-role-set]').forEach((b) => {
+        b.onclick = () => {
+          const m = data.members.find((x) => x.id === b.dataset.roleSet);
+          U.modal({
+            title: `设置项目角色 · ${m.name}`, sub: '角色用于人员矩阵与周报分组，不影响系统权限',
+            body: `<div class="field"><label>项目角色</label><select class="select" id="rl-select">
+              <option value="">未分配</option>
+              ${roleNames.map((n) => `<option value="${esc(n)}" ${m.role_label === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+            </select></div>
+            <div class="small muted mt8">若下拉框里没有合适角色，请先在「项目角色配置」中新增。</div>`,
+            footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">保存</button>',
+            onMount: (node, close) => {
+              node.querySelector('[data-x="close"]').onclick = close;
+              node.querySelector('[data-x="ok"]').onclick = async () => {
+                try {
+                  await App.api.patch(`/projects/${pid}/members/${m.id}`, { role_label: node.querySelector('#rl-select').value });
+                  U.toast('项目角色已更新'); close(); renderMembers(box);
+                } catch (e) { U.toast(e.message, 'error'); }
+              };
+            },
+          });
+        };
+      });
+
+      const addMemberBtn = box.querySelector('#add-member');
+      if (addMemberBtn) addMemberBtn.onclick = () => {
         U.modal({
-          title: '添加项目成员', sub: '添加后可通过「配置权限」进一步授权',
+          title: '添加项目成员', sub: '添加后可进一步配置项目角色与权限',
           body: `<div class="field"><label>选择用户</label><select class="select" id="member-user">${data.candidates.map((c) => `<option value="${c.id}">${esc(c.name)}（${esc(c.emp_no)} · ${esc(c.department)}）</option>`).join('')}</select></div>
+            <div class="field" style="margin-top:12px"><label>项目角色</label><select class="select" id="member-role-label">
+              <option value="">暂不分配</option>
+              ${roleNames.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}
+            </select></div>
             <div class="small muted mt8">若无候选用户，请先在「用户管理」中审批注册申请。</div>`,
           footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">添加</button>',
           onMount: (node, close) => {
             node.querySelector('[data-x="close"]').onclick = close;
             node.querySelector('[data-x="ok"]').onclick = async () => {
               try {
-                await App.api.post(`/projects/${pid}/members`, { user_id: node.querySelector('#member-user').value });
+                await App.api.post(`/projects/${pid}/members`, {
+                  user_id: node.querySelector('#member-user').value,
+                  role_label: node.querySelector('#member-role-label').value,
+                });
                 U.toast('成员已添加'); close(); renderMembers(box);
               } catch (e) { U.toast(e.message, 'error'); }
             };
@@ -345,7 +479,7 @@
 
       box.querySelectorAll('[data-remove]').forEach((b) => {
         b.onclick = async () => {
-          const ok = await U.confirmDialog({ title: '移除项目成员', message: `确认将「${b.dataset.name}」移出项目？`, detail: '该成员将立即失去本项目全部数据访问权限。', danger: true, confirmText: '确认移除' });
+          const ok = await U.confirmDialog({ title: '移除项目成员', message: `确认将「${b.dataset.name}」移出项目？`, detail: '该成员将立即失去本项目全部数据访问权限，其项目角色与模块权限一并清除。', danger: true, confirmText: '确认移除' });
           if (!ok) return;
           try { await App.api.del(`/projects/${pid}/members/${b.dataset.remove}`); U.toast('成员已移除'); renderMembers(box); } catch (e) { U.toast(e.message, 'error'); }
         };

@@ -318,3 +318,216 @@ test('周报导出仅限超管/管理员/项目管理员，项目内管理员也
   assert.equal(xlsx.status, 200);
   assert.match(xlsx.headers.get('content-type') || '', /spreadsheetml/);
 });
+
+// ---------------- 项目目标 / 关键时间节点 / 项目角色 / DTS 单号 / 周报新章节 ----------------
+
+test('超级管理员可以修改用户姓名、工号与部门，工号冲突与非超管被拒绝', async () => {
+  const users = await admin.req('/api/admin/users?keyword=王宇');
+  const wangyu = users.data.users.find((u) => u.emp_no === 'C0101');
+  assert.ok(wangyu);
+
+  // 非超管（普通管理员）不允许修改
+  const mgr = new Client();
+  await mgr.login('lihan', 'Cann@2024');
+  let res = await mgr.req(`/api/admin/users/${wangyu.id}/profile`, {
+    method: 'PATCH', body: { name: '王宇', emp_no: 'C0101', department: '昇腾软件部' },
+  });
+  assert.equal(res.status, 403);
+
+  // 工号与他人冲突
+  res = await admin.req(`/api/admin/users/${wangyu.id}/profile`, {
+    method: 'PATCH', body: { name: '王宇', emp_no: 'C0002', department: '昇腾软件部' },
+  });
+  assert.equal(res.status, 409);
+
+  // 正常修改
+  res = await admin.req(`/api/admin/users/${wangyu.id}/profile`, {
+    method: 'PATCH', body: { name: '王宇', emp_no: 'C0101', department: '昇腾软件部（测试）' },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const after = await admin.req('/api/admin/users?keyword=C0101');
+  const row = after.data.users.find((u) => u.id === wangyu.id);
+  assert.equal(row.department, '昇腾软件部（测试）');
+
+  // 还原部门
+  await admin.req(`/api/admin/users/${wangyu.id}/profile`, {
+    method: 'PATCH', body: { name: '王宇', emp_no: 'C0101', department: '昇腾软件部' },
+  });
+});
+
+test('项目目标仅超管/管理员/项目管理员可编辑，且项目管理员限本项目', async () => {
+  const pa = new Client();
+  await pa.login('sunqian', 'Cann@2024');
+
+  let res = await worker.req(`/api/projects/${projectId}/goal`, { method: 'PUT', body: { goal: '普通用户写入' } });
+  assert.equal(res.status, 403);
+
+  res = await admin.req(`/api/projects/${projectId}/goal`, { method: 'PUT', body: { goal: '自动化测试项目目标：完成接口联调与权限校验' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+
+  const dash = await admin.req(`/api/projects/${projectId}/dashboard`);
+  assert.equal(dash.status, 200);
+  assert.match(dash.data.plan.goal || '', /自动化测试项目目标/);
+  assert.equal(dash.data.canEditGoal, true);
+
+  // 项目管理员对自己的项目有权限、对未加入的项目没有
+  res = await pa.req(`/api/projects/${projectId}/goal`, { method: 'PUT', body: { goal: '越权写入' } });
+  assert.equal(res.status, 403);
+  const own = await pa.req('/api/projects');
+  res = await pa.req(`/api/projects/${own.data.projects[0].id}/goal`, { method: 'PUT', body: { goal: '项目管理员写入的目标' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+});
+
+test('关键时间节点支持多节点增删改与展示态降级', async () => {
+  let res = await worker.req(`/api/projects/${projectId}/milestones`, { method: 'POST', body: { title: '越权新增', happen_date: '2026-12-01' } });
+  assert.equal(res.status, 403);
+
+  res = await admin.req(`/api/projects/${projectId}/milestones`, {
+    method: 'POST', body: { title: '接口联调完成', happen_date: '2027-06-30', status: 'planned', owner_name: '王宇', owner_emp_no: 'C0101', note: '自动化测试节点' },
+  });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  const first = res.data.milestone.id;
+
+  res = await admin.req(`/api/projects/${projectId}/milestones`, { method: 'POST', body: { title: '版本发布', happen_date: '2027-09-30' } });
+  assert.equal(res.status, 201);
+  const second = res.data.milestone.id;
+
+  res = await admin.req(`/api/projects/${projectId}/milestones`, { method: 'POST', body: { title: '非法日期', happen_date: '2027/9/30' } });
+  assert.equal(res.status, 400);
+
+  res = await admin.req(`/api/projects/${projectId}/milestones/${first}`, { method: 'PATCH', body: { status: 'done' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.milestone.status, 'done');
+
+  const list = await admin.req(`/api/projects/${projectId}/milestones`);
+  assert.equal(list.status, 200);
+  assert.equal(list.data.milestones.length, 2);
+  assert.ok(list.data.canEdit);
+
+  const dash = await admin.req(`/api/projects/${projectId}/dashboard`);
+  assert.equal(dash.data.plan.milestones.length, 2, '大盘应带出时间轴节点');
+  assert.equal(dash.data.canEditTimeline, true);
+
+  res = await admin.req(`/api/projects/${projectId}/milestones/${second}`, { method: 'DELETE' });
+  assert.equal(res.status, 200);
+  const left = await admin.req(`/api/projects/${projectId}/milestones`);
+  assert.equal(left.data.milestones.length, 1);
+});
+
+test('项目角色配置与成员角色分配，项目管理员可移除成员但受保护规则约束', async () => {
+  const pa = new Client();
+  await pa.login('sunqian', 'Cann@2024');
+
+  let res = await admin.req(`/api/projects/${projectId}/roles`);
+  assert.equal(res.status, 200);
+  const defaults = res.data.roles.map((r) => r.name);
+  assert.ok(defaults.includes('项目经理') && defaults.includes('开发'), '应初始化默认角色');
+
+  res = await worker.req(`/api/projects/${projectId}/roles`, { method: 'PUT', body: { roles: ['开发'] } });
+  assert.equal(res.status, 403);
+
+  res = await admin.req(`/api/projects/${projectId}/roles`, { method: 'PUT', body: { roles: ['项目经理', '开发', '测试', '运维'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.deepEqual(res.data.roles.map((r) => r.name), ['项目经理', '开发', '测试', '运维']);
+
+  // 给成员设置项目角色
+  const members = await admin.req(`/api/projects/${projectId}/members`);
+  const wy = members.data.members.find((m) => m.emp_no === 'C0101');
+  res = await admin.req(`/api/projects/${projectId}/members/${wy.id}`, { method: 'PATCH', body: { role_label: '测试' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const after = await admin.req(`/api/projects/${projectId}/members`);
+  assert.equal(after.data.members.find((m) => m.id === wy.id).role_label, '测试');
+
+  // 项目管理员不能移除自己、也不能移除项目负责人
+  const own = await pa.req('/api/projects');
+  const ownId = own.data.projects[0].id;
+  const ownMembers = await pa.req(`/api/projects/${ownId}/members`);
+  const self = ownMembers.data.members.find((m) => m.emp_no === 'C0105');
+  assert.ok(self, '孙倩应是项目成员');
+  res = await pa.req(`/api/projects/${ownId}/members/${self.id}`, { method: 'DELETE' });
+  assert.equal(res.status, 400, '项目管理员不能移除自己');
+  const owner = ownMembers.data.members.find((m) => m.role_in_project === 'admin' && m.emp_no !== 'C0105');
+  if (owner) {
+    res = await pa.req(`/api/projects/${ownId}/members/${owner.id}`, { method: 'DELETE' });
+    assert.equal(res.status, 403, '项目管理员不能移除项目内其他管理员');
+  }
+
+  // 普通成员不能移除他人
+  res = await worker.req(`/api/projects/${projectId}/members/${wy.id}`, { method: 'DELETE' });
+  assert.equal(res.status, 403);
+
+  // 超管可以移除成员，且可指定加入时的项目角色
+  const before = await admin.req(`/api/projects/${projectId}/members`);
+  const target = before.data.members.find((m) => m.emp_no !== 'C0101');
+  assert.ok(target, '测试项目应有多名成员以便验证移除');
+  res = await admin.req(`/api/projects/${projectId}/members/${target.id}`, { method: 'PATCH', body: { role_label: '运维' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  res = await admin.req(`/api/projects/${projectId}/members/${target.id}`, { method: 'DELETE' });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const gone = await admin.req(`/api/projects/${projectId}/members`);
+  assert.ok(!gone.data.members.some((m) => m.id === target.id), '被移除的成员不应再出现');
+
+  // 重新加入时可通过 role_label 直接指定角色
+  res = await admin.req(`/api/projects/${projectId}/members`, { method: 'POST', body: { user_id: target.user_id, role_label: '运维' } });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  const added = (await admin.req(`/api/projects/${projectId}/members`)).data.members.find((m) => m.user_id === target.user_id);
+  assert.equal(added.role_label, '运维');
+});
+
+test('问题列表返回独立 DTS 单号字段', async () => {
+  const cols = await admin.req(`/api/projects/${projectId}/issues?pageSize=3`);
+  assert.equal(cols.status, 200);
+  const created = await admin.req(`/api/projects/${projectId}/issues`, {
+    method: 'POST',
+    body: {
+      title: '自动化测试问题', category: 'field', status: '开启', risk: '中',
+      customer: '测试客户', dts_no: 'DTS-2026-9999', occurred_date: '2026-11-18',
+      owner_name: '王宇', owner_emp_no: 'C0101',
+      plan_date: '2027-03-01T18:00', description: 'DTS 字段回归',
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const list = await admin.req(`/api/projects/${projectId}/issues?keyword=DTS-2026-9999&pageSize=5`);
+  assert.equal(list.status, 200);
+  const hit = list.data.items.find((i) => i.dts_no === 'DTS-2026-9999');
+  assert.ok(hit, '问题记录应带 dts_no 字段且可检索');
+  await admin.req(`/api/projects/${projectId}/issues/${hit.id}`, { method: 'DELETE' });
+});
+
+test('周报包含目标/时间轴/人员矩阵，且不再呈现人员工作量', async () => {
+  const created = await admin.req(`/api/projects/${projectId}/reports`, {
+    method: 'POST',
+    body: { start: '2026-11-16', end: '2026-11-22', summary: '一句话进展：本周完成接口联调', risks: '依赖组件交付延期', next: '下周完成灰度验证' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const reportId = created.data.id;
+
+  const detail = await admin.req(`/api/projects/${projectId}/reports/${reportId}`);
+  const r = detail.data.report.stats;
+  assert.match(r.goal || '', /自动化测试项目目标/);
+  assert.ok(Array.isArray(r.milestones) && r.milestones.length >= 1, '周报应包含事项时间轴');
+  assert.ok(r.memberMatrix && r.memberMatrix.rows.length >= 1, '周报应包含项目人员矩阵');
+  assert.ok(r.memberMatrix.roles.includes('测试'), '矩阵列应来自项目角色配置');
+  assert.match(detail.data.report.summary || '', /一句话进展/, '人工填写的一句话进展应落库');
+  assert.equal(r.manual?.summary, '一句话进展：本周完成接口联调');
+
+  // Excel 章节顺序校验
+  const xlsx = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=xlsx`, { raw: true });
+  assert.equal(xlsx.status, 200);
+  const buf = Buffer.from(await xlsx.arrayBuffer());
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const ws = wb.worksheets[0];
+  const texts = [];
+  ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => texts.push(String(c.value ?? ''))));
+  const joined = texts.join('\n');
+  const order = ['项目目标', '一句话进展', '关键风险', '事项时间轴', '下周工作安排', '数据图表', '其他详细事项', '项目人员矩阵'];
+  let last = -1;
+  for (const name of order) {
+    const idx = joined.indexOf(name);
+    assert.ok(idx > last, `章节「${name}」缺失或顺序错误`);
+    last = idx;
+  }
+  assert.ok(!/人员工作量/.test(joined), '周报不应再呈现人员工作量');
+});

@@ -161,4 +161,83 @@ router.post('/admin/users/:id/role', auth.requireAuth, auth.requireRole('super_a
   res.json({ ok: true });
 });
 
+// 超级管理员可修正姓名、工号、部门：这类字段会写进业务记录的冗余列，改完必须同步历史数据。
+// 只允许超管调用——它既能绕过「工号唯一」，也会回写所有业务表。
+router.patch('/admin/users/:id/profile', auth.requireAuth, auth.requireRole('super_admin'), (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!user) return res.status(404).json({ error: '用户不存在' });
+
+  const name = 'name' in (req.body || {}) ? String(req.body.name || '').trim() : user.name;
+  const empNo = 'emp_no' in (req.body || {}) ? String(req.body.emp_no || '').trim() : user.emp_no;
+  const department = 'department' in (req.body || {}) ? String(req.body.department || '').trim() : user.department;
+
+  if (!name) return res.status(400).json({ error: '姓名不能为空' });
+  if (name.length > 32) return res.status(400).json({ error: '姓名不能超过 32 个字符' });
+  if (!empNo) return res.status(400).json({ error: '工号不能为空' });
+  if (!/^[A-Za-z0-9_-]{2,32}$/.test(empNo)) return res.status(400).json({ error: '工号仅支持字母、数字、下划线与短横线，长度 2-32 位' });
+  if (department.length > 64) return res.status(400).json({ error: '部门不能超过 64 个字符' });
+
+  if (name === user.name && empNo === user.emp_no && department === user.department) {
+    return res.json({ ok: true, unchanged: true, user: { id: user.id, name, emp_no: empNo, department } });
+  }
+  if (empNo !== user.emp_no) {
+    const dup = db.prepare('SELECT id, name FROM users WHERE emp_no = ? AND id <> ?').get(empNo, user.id);
+    if (dup) return res.status(409).json({ error: `工号 ${empNo} 已被「${dup.name}」占用` });
+  }
+
+  const ts = nowISO();
+  db.prepare('UPDATE users SET name = ?, emp_no = ?, department = ?, updated_at = ? WHERE id = ?').run(name, empNo, department, ts, user.id);
+
+  // 同步冗余字段：业务表里存的是「姓名 + 工号」快照，不同步会出现列表与用户表不一致。
+  const personCols = {
+    requirements: [['owner_name', 'owner_emp_no', 'owner_user_id'], ['se_name', 'se_emp_no', 'se_user_id']],
+    transactions: [['lab_owner_name', 'lab_owner_emp_no', 'lab_owner_user_id'], ['site_tracker_name', 'site_tracker_emp_no', 'site_tracker_user_id']],
+    issues: [['owner_name', 'owner_emp_no', 'owner_user_id']],
+    improvements: [['owner_name', 'owner_emp_no', 'owner_user_id']],
+    trainings: [['trainer_name', 'trainer_emp_no', 'trainer_user_id']],
+  };
+  for (const [table, groups] of Object.entries(personCols)) {
+    for (const [nCol, eCol, idCol] of groups) {
+      db.prepare(`UPDATE ${table} SET ${nCol} = ?, ${eCol} = ? WHERE ${idCol} = ?`).run(name, empNo, user.id);
+      if (user.emp_no !== empNo) {
+        // 历史数据可能只有工号没有 user_id（手工填写），一并按旧工号回写
+        db.prepare(`UPDATE ${table} SET ${nCol} = ?, ${eCol} = ? WHERE ${eCol} = ? AND (${idCol} IS NULL OR ${idCol} = ?)`)
+          .run(name, empNo, user.emp_no, user.id);
+      }
+    }
+  }
+  // 提交人 / 审核人等冗余列
+  for (const table of ['requirements', 'transactions', 'issues', 'improvements', 'trainings']) {
+    db.prepare(`UPDATE ${table} SET submitter_name = ?, submitter_emp_no = ? WHERE submitter_id = ?`).run(name, empNo, user.id);
+    if (user.emp_no !== empNo) {
+      db.prepare(`UPDATE ${table} SET submitter_name = ?, submitter_emp_no = ? WHERE submitter_emp_no = ?`).run(name, empNo, user.emp_no);
+    }
+  }
+  for (const table of ['requirements', 'transactions', 'issues', 'improvements', 'trainings']) {
+    db.prepare(`UPDATE ${table} SET last_modified_by = ? WHERE last_modified_by = ?`).run(name, user.name);
+  }
+  db.prepare('UPDATE projects SET owner_name = ?, owner_emp_no = ? WHERE owner_id = ?').run(name, empNo, user.id);
+  if (user.emp_no !== empNo) {
+    db.prepare('UPDATE projects SET owner_name = ?, owner_emp_no = ? WHERE owner_emp_no = ?').run(name, empNo, user.emp_no);
+  }
+  db.prepare(`UPDATE project_applications SET reviewer_name = ? WHERE reviewer_id = ?`).run(name, user.id);
+  db.prepare(`UPDATE project_milestones SET owner_name = ?, owner_emp_no = ? WHERE owner_emp_no = ?`).run(name, empNo, user.emp_no);
+  for (const table of ['requirement_progress', 'transaction_progress', 'business_histories']) {
+    db.prepare(`UPDATE ${table} SET user_name = ?, user_emp_no = ? WHERE user_id = ?`).run(name, empNo, user.id);
+  }
+
+  sendNotification({
+    userId: user.id, projectId: null, type: 'permission', title: '账号资料已更新',
+    content: `管理员已将您的账号资料更新为：${name}（${empNo}，${department || '未填写部门'}）。`,
+    dedupeKey: `profile:${user.id}:${ts}`,
+  });
+  auth.writeAudit({
+    user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'user_profile', module: 'users', record_id: user.id,
+    description: `修改用户资料：${user.name}（${user.emp_no}）→ ${name}（${empNo}，${department || '未填写'}）`,
+    before_data: { name: user.name, emp_no: user.emp_no, department: user.department },
+    after_data: { name, emp_no: empNo, department }, ip: req.ip,
+  });
+  res.json({ ok: true, user: { id: user.id, name, emp_no: empNo, department } });
+});
+
 module.exports = router;

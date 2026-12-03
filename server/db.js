@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS projects (
   status TEXT NOT NULL DEFAULT 'active',
   start_date TEXT,
   end_date TEXT,
+  goal TEXT,
+  goal_updated_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   created_by TEXT
@@ -59,6 +61,7 @@ CREATE TABLE IF NOT EXISTS project_members (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   role_in_project TEXT NOT NULL DEFAULT 'member',
+  role_label TEXT,
   perm_view INTEGER NOT NULL DEFAULT 1,
   perm_create INTEGER NOT NULL DEFAULT 1,
   perm_edit INTEGER NOT NULL DEFAULT 1,
@@ -336,6 +339,33 @@ CREATE TABLE IF NOT EXISTS files (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS project_milestones (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  happen_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'planned',
+  owner_name TEXT,
+  owner_emp_no TEXT,
+  note TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_roles (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  is_lead INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ms_project ON project_milestones(project_id, happen_date);
+CREATE INDEX IF NOT EXISTS idx_prole_project ON project_roles(project_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_req_project ON requirements(project_id, deleted_at, status);
 CREATE INDEX IF NOT EXISTS idx_req_owner ON requirements(project_id, owner_emp_no);
 CREATE INDEX IF NOT EXISTS idx_req_plan ON requirements(project_id, plan_date);
@@ -352,6 +382,16 @@ CREATE INDEX IF NOT EXISTS idx_alert_project ON alert_records(project_id, level)
 `;
 
 db.exec(SCHEMA);
+
+// CREATE TABLE IF NOT EXISTS 不会给老库补列，这里做一次幂等迁移：
+// 老库升级后无需删库即可获得「项目目标」「项目角色名称」等新字段。
+function ensureColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+ensureColumn('projects', 'goal', 'goal TEXT');
+ensureColumn('projects', 'goal_updated_at', 'goal_updated_at TEXT');
+ensureColumn('project_members', 'role_label', 'role_label TEXT');
 
 function nowISO() {
   return new Date().toISOString();
