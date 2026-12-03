@@ -65,6 +65,26 @@ npm start
 
 ## 常见问题
 
+### git pull 之后满屏「Git LFS」和 `touch: cannot touch ... first-run-notice`
+
+这两条都**不是错误**，pull 本身已经成功（能看到 `14 files changed, ...`）。它们只是 Codespaces 镜像的提示：
+
+- `This repository is configured for Git LFS but 'git-lfs' was not found`：镜像里预置了 git-lfs 的 `post-merge` 钩子，但没装 git-lfs 命令，钩子跑不起来。本项目不使用 LFS，装一下命令即可永久消除：
+
+  ```bash
+  sudo apt-get install -y git-lfs
+  ```
+
+  不想装也可以直接取消钩子路径：
+
+  ```bash
+  git config --global --unset core.hooksPath
+  ```
+
+- `touch: cannot touch '/home/codespace/.config/.../first-run-notice-already-displayed'`：容器首次启动提示的小脚本，目录不存在，无任何影响，忽略即可。
+
+> 拉完代码记得**重启服务**，否则跑的还是旧代码：`fuser -k 3000/tcp && npm start`
+
 ### 登录提示「用户名或密码错误」
 
 九成是**数据库里没有账号**，不是密码记错了。先跑自检：
