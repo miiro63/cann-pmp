@@ -1,0 +1,147 @@
+'use strict';
+const express = require('express');
+const { db, nowISO, uid } = require('../db');
+const auth = require('../auth');
+const { projectMiddleware, scopeFilter } = require('../permissions');
+const { dashboard, workloadRows, buildWeeklyReport, DONE_STATUS } = require('../services/stats');
+const { upcomingList, alertInfo } = require('../services/alerts');
+const { sendNotification } = require('../services/notify');
+const exporter = require('../services/export');
+
+const router = express.Router({ mergeParams: true });
+
+router.get('/dashboard', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.canDashboard && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有查看项目大盘的权限' });
+  res.json(dashboard(req.project.id));
+});
+
+router.get('/workload', auth.requireAuth, projectMiddleware, (req, res) => {
+  const scope = req.query.scope === 'all' ? 'all' : 'primary';
+  const result = workloadRows(req.project.id, scope, { department: req.query.department || null, emp: req.query.emp || null });
+  const canAll = req.access.isProjectAdmin || req.access.canWorkload;
+  if (!canAll) {
+    const mine = result.rows.filter((r) => r.emp_no === req.user.emp_no);
+    return res.json({ ...result, rows: mine, restricted: true, summary: {
+      people: mine.length, total: mine.reduce((s, r) => s + r.total, 0), done: mine.reduce((s, r) => s + r.done, 0),
+      overdue: mine.reduce((s, r) => s + r.overdue, 0), avgRate: mine.length && mine[0].total ? Math.round((mine[0].done / mine[0].total) * 1000) / 10 : 0,
+    } });
+  }
+  res.json(result);
+});
+
+router.get('/alerts', auth.requireAuth, projectMiddleware, (req, res) => {
+  const items = upcomingList(req.project.id, 100);
+  const records = db.prepare(`SELECT * FROM alert_records WHERE project_id=? AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 50`).all(req.project.id);
+  res.json({ items, records, soonDays: db.prepare('SELECT soon_days FROM project_settings WHERE project_id=?').get(req.project.id)?.soon_days ?? 7 });
+});
+
+router.get('/search', auth.requireAuth, projectMiddleware, (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q || q.length < 1) return res.json({ groups: [] });
+  const like = `%${q}%`;
+  const groups = [];
+  const defs = [
+    { module: 'requirements', label: '关键需求', fields: ['title', 'description', 'owner_name', 'component'] },
+    { module: 'transactions', label: '事务跟踪', fields: ['title', 'detail', 'component'] },
+    { module: 'issues', label: '问题', fields: ['title', 'description', 'dts_no', 'customer'] },
+    { module: 'improvements', label: '回溯改进', fields: ['title', 'description', 'customer'] },
+    { module: 'trainings', label: '培训记录', fields: ['title', 'trainer_name'] },
+  ];
+  for (const def of defs) {
+    const scope = scopeFilter({ ...req.access, userId: req.user.id, userEmp: req.user.emp_no }, def.module, 't');
+    const where = def.fields.map((f) => `t.${f} LIKE ?`).join(' OR ');
+    const params = def.fields.map(() => like);
+    const rows = db.prepare(`SELECT t.id, t.title, t.status FROM ${def.module} t
+      WHERE t.project_id=? AND t.deleted_at IS NULL AND (${where})${scope.sql} ORDER BY t.updated_at DESC LIMIT 5`)
+      .all(req.project.id, ...params, ...scope.params);
+    if (rows.length) groups.push({ module: def.module, label: def.label, items: rows });
+  }
+  res.json({ groups });
+});
+
+// ---------- 周报 ----------
+function lastNaturalWeek() {
+  const nowBj = new Date(Date.now() + 8 * 3600 * 1000);
+  const day = nowBj.getUTCDay();
+  const diffToMonday = (day + 6) % 7;
+  const thisMonday = new Date(nowBj);
+  thisMonday.setUTCDate(thisMonday.getUTCDate() - diffToMonday);
+  const lastMonday = new Date(thisMonday.getTime() - 7 * 86400000);
+  const lastSunday = new Date(thisMonday.getTime() - 86400000);
+  return { start: lastMonday.toISOString().slice(0, 10), end: lastSunday.toISOString().slice(0, 10) };
+}
+
+router.get('/reports/default-period', auth.requireAuth, projectMiddleware, (req, res) => {
+  res.json(lastNaturalWeek());
+});
+
+router.post('/reports/preview', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '只有管理员可以生成周报' });
+  const def = lastNaturalWeek();
+  const start = req.body?.start || def.start;
+  const end = req.body?.end || def.end;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return res.status(400).json({ error: '日期格式不正确' });
+  if (start > end) return res.status(400).json({ error: '开始日期不能晚于结束日期' });
+  const report = buildWeeklyReport(req.project.id, start, end, {
+    summary: req.body?.summary || '', risks: req.body?.risks || '', next: req.body?.next || '',
+  });
+  res.json({ report });
+});
+
+router.post('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '只有管理员可以生成周报' });
+  const def = lastNaturalWeek();
+  const start = req.body?.start || def.start;
+  const end = req.body?.end || def.end;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return res.status(400).json({ error: '日期格式不正确' });
+  if (start > end) return res.status(400).json({ error: '开始日期不能晚于结束日期' });
+  const manual = { summary: req.body?.summary || '', risks: req.body?.risks || '', next: req.body?.next || '' };
+  const report = buildWeeklyReport(req.project.id, start, end, manual);
+  const prev = db.prepare('SELECT MAX(version) v FROM weekly_reports WHERE project_id=?').get(req.project.id).v || 0;
+  const id = uid();
+  db.prepare(`INSERT INTO weekly_reports (id,project_id,period_start,period_end,generated_by,generated_by_name,generated_at,version,summary,risks,next_focus,stats_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.project.id, start, end, req.user.id, req.user.name, nowISO(), prev + 1, manual.summary, manual.risks, manual.next, JSON.stringify({ ...report, manual }));
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_generate', project_id: req.project.id, module: 'reports', record_id: id, description: `生成项目周报（${start} ~ ${end}，v${prev + 1}）`, ip: req.ip });
+  res.status(201).json({ id, version: prev + 1, report });
+});
+
+router.get('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有权限查看周报' });
+  const rows = db.prepare(`SELECT id,period_start,period_end,generated_by_name,generated_at,version,file_path
+    FROM weekly_reports WHERE project_id=? ORDER BY generated_at DESC LIMIT 50`).all(req.project.id);
+  res.json({ reports: rows });
+});
+
+router.get('/reports/:id', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有权限查看周报' });
+  const row = db.prepare('SELECT * FROM weekly_reports WHERE id=? AND project_id=?').get(req.params.id, req.project.id);
+  if (!row) return res.status(404).json({ error: '周报不存在' });
+  res.json({ report: { ...row, stats: JSON.parse(row.stats_json || '{}') } });
+});
+
+router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, (req, res, next) => {
+  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有权限下载周报' });
+  const row = db.prepare('SELECT * FROM weekly_reports WHERE id=? AND project_id=?').get(req.params.id, req.project.id);
+  if (!row) return res.status(404).json({ error: '周报不存在' });
+  const stats = JSON.parse(row.stats_json || '{}');
+  stats.manual = { summary: row.summary, risks: row.risks, next: row.next_focus };
+  const format = req.query.format === 'xlsx' ? 'xlsx' : 'pdf';
+  const filename = `${req.project.name}-周报-${row.period_start}-${row.period_end}`;
+  try {
+    if (format === 'xlsx') {
+      exporter.weeklyReportExcel(stats).then((buf) => {
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.xlsx')}`);
+        res.send(buf);
+        auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `下载周报 Excel（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
+      }).catch(next);
+    } else {
+      const filePath = exporter.weeklyReportPdf(stats);
+      db.prepare('UPDATE weekly_reports SET file_path=? WHERE id=?').run(filePath, row.id);
+      res.download(filePath, `${filename}.pdf`);
+      auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `下载周报 PDF（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
+    }
+  } catch (e) { next(e); }
+});
+
+module.exports = router;

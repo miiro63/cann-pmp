@@ -1,0 +1,26 @@
+{
+  "name": "cann-pmp",
+  "version": "1.0.0",
+  "description": "CANN 多项目研发管理平台",
+  "main": "index.js",
+  "scripts": {
+    "start": "node --experimental-sqlite server/index.js",
+    "dev": "node --experimental-sqlite server/index.js",
+    "seed": "node --experimental-sqlite server/seed.js",
+    "seed:force": "node --experimental-sqlite server/seed.js --force",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}

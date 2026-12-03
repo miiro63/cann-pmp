@@ -1,0 +1,377 @@
+'use strict';
+const { db } = require('../db');
+const { alertInfo, isDone, beijingDayKey } = require('./alerts');
+
+const DONE_STATUS = {
+  requirements: ['已交付', '关闭'],
+  transactions: ['关闭'],
+  issues: ['关闭'],
+  improvements: ['关闭'],
+  trainings: ['完成'],
+};
+
+const SUSPENDED = { requirements: [], transactions: ['挂起'], issues: ['挂起'], improvements: ['挂起'], trainings: [] };
+
+function countBy(rows, key) {
+  const map = new Map();
+  for (const r of rows) map.set(r[key], (map.get(r[key]) || 0) + 1);
+  return [...map.entries()].map(([k, v]) => ({ name: k, value: v }));
+}
+
+function pct(a, b) {
+  if (!b) return 0;
+  return Math.round((a / b) * 1000) / 10;
+}
+
+function moduleMetrics(module, rows) {
+  const done = DONE_STATUS[module] || [];
+  const doneRows = rows.filter((r) => done.includes(r.status));
+  const suspended = (SUSPENDED[module] || []).length ? rows.filter((r) => SUSPENDED[module].includes(r.status)) : [];
+  return {
+    total: rows.length,
+    done: doneRows.length,
+    unfinished: rows.length - doneRows.length,
+    completion: pct(doneRows.length, rows.length),
+    suspended: suspended.length,
+  };
+}
+
+function startOfWeek(date) {
+  const d = new Date(date);
+  const day = d.getUTCDay();
+  const diff = (day + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - diff);
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+
+function trendWeeks(projectId, weeks = 8) {
+  const now = new Date();
+  const current = startOfWeek(new Date(now.getTime() + 8 * 3600 * 1000));
+  const points = [];
+  for (let i = weeks - 1; i >= 0; i--) {
+    const start = new Date(current.getTime() - i * 7 * 86400000);
+    const end = new Date(start.getTime() + 7 * 86400000);
+    const label = `${String(start.getUTCMonth() + 1).padStart(2, '0')}-${String(start.getUTCDate()).padStart(2, '0')}`;
+    points.push({ start, end, label });
+  }
+  const countTable = (table, start, end) => db.prepare(`SELECT COUNT(*) c FROM ${table}
+    WHERE project_id = ? AND deleted_at IS NULL AND created_at >= ? AND created_at < ?`).get(projectId, start.toISOString(), end.toISOString()).c;
+  const countStatus = (module, doneStatuses, start, end) => {
+    const ph = doneStatuses.map(() => '?').join(',');
+    return db.prepare(`SELECT COUNT(DISTINCT record_id) c FROM business_histories
+      WHERE project_id = ? AND module = ? AND field = 'status' AND new_value IN (${ph}) AND created_at >= ? AND created_at < ?`)
+      .get(projectId, module, ...doneStatuses, start.toISOString(), end.toISOString()).c;
+  };
+  return points.map((p) => ({
+    week: p.label,
+    newReq: countTable('requirements', p.start, p.end),
+    doneReq: countStatus('requirements', DONE_STATUS.requirements, p.start, p.end),
+    newTxn: countTable('transactions', p.start, p.end),
+    doneTxn: countStatus('transactions', DONE_STATUS.transactions, p.start, p.end),
+    newIssue: countTable('issues', p.start, p.end),
+    doneIssue: countStatus('issues', DONE_STATUS.issues, p.start, p.end),
+    doneImp: countStatus('improvements', DONE_STATUS.improvements, p.start, p.end),
+  }));
+}
+
+function dashboard(projectId) {
+  const settings = db.prepare('SELECT soon_days FROM project_settings WHERE project_id = ?').get(projectId);
+  const soonDays = settings?.soon_days ?? 7;
+  const now = new Date();
+  const tables = {
+    requirements: 'requirements', transactions: 'transactions', issues: 'issues',
+    improvements: 'improvements', trainings: 'trainings',
+  };
+  const data = {};
+  for (const [module, table] of Object.entries(tables)) {
+    const rows = db.prepare(`SELECT * FROM ${table} WHERE project_id = ? AND deleted_at IS NULL`).all(projectId);
+    data[module] = rows;
+  }
+
+  const reqMetric = moduleMetrics('requirements', data.requirements);
+  reqMetric.delivered = data.requirements.filter((r) => r.status === '已交付').length;
+  reqMetric.closed = data.requirements.filter((r) => r.status === '关闭').length;
+  reqMetric.p0p1 = data.requirements.filter((r) => ['P0', 'P1'].includes(r.priority) && !DONE_STATUS.requirements.includes(r.status)).length;
+
+  const txnMetric = moduleMetrics('transactions', data.transactions);
+  txnMetric.overdue = data.transactions.filter((r) => alertInfo('transactions', r, soonDays, now).level === 'overdue').length;
+
+  const issueMetric = moduleMetrics('issues', data.issues);
+  issueMetric.highRisk = data.issues.filter((r) => r.risk === '高' && r.status !== '关闭').length;
+  issueMetric.overdue = data.issues.filter((r) => alertInfo('issues', r, soonDays, now).level === 'overdue').length;
+
+  const impMetric = moduleMetrics('improvements', data.improvements);
+  impMetric.overdue = data.improvements.filter((r) => alertInfo('improvements', r, soonDays, now).level === 'overdue').length;
+
+  const trnMetric = moduleMetrics('trainings', data.trainings);
+  trnMetric.planned = data.trainings.filter((r) => r.status === '待开始').length;
+
+  let soon = 0; let overdue = 0; let suspended = 0;
+  for (const module of Object.keys(tables)) {
+    for (const r of data[module]) {
+      const info = alertInfo(module, r, soonDays, now);
+      if (info.level === 'soon') soon += 1;
+      if (info.level === 'overdue') overdue += 1;
+      if ((SUSPENDED[module] || []).includes(r.status)) suspended += 1;
+    }
+  }
+
+  const statusDist = {
+    requirements: countBy(data.requirements, 'status'),
+    transactions: countBy(data.transactions, 'status'),
+    issues: countBy(data.issues, 'status'),
+    improvements: countBy(data.improvements, 'status'),
+    trainings: countBy(data.trainings, 'status'),
+  };
+  const priorityDist = countBy([...data.requirements, ...data.transactions], 'priority');
+  const riskDist = countBy(data.issues, 'risk');
+
+  const workload = workloadRows(projectId, 'primary');
+  const workloadTop = workload.rows.slice(0, 8).map((r) => ({
+    name: r.name, total: r.total, done: r.done, overdue: r.overdue, rate: r.rate,
+  }));
+
+  const recent = db.prepare(`SELECT h.*, COALESCE(r.title, t.title, i.title, m.title, tr.title) AS record_title
+    FROM business_histories h
+    LEFT JOIN requirements r ON h.module='requirements' AND r.id=h.record_id
+    LEFT JOIN transactions t ON h.module='transactions' AND t.id=h.record_id
+    LEFT JOIN issues i ON h.module='issues' AND i.id=h.record_id
+    LEFT JOIN improvements m ON h.module='improvements' AND m.id=h.record_id
+    LEFT JOIN trainings tr ON h.module='trainings' AND tr.id=h.record_id
+    WHERE h.project_id = ? ORDER BY h.created_at DESC, h.rowid DESC LIMIT 12`).all(projectId);
+
+  return {
+    metrics: {
+      requirements: reqMetric, transactions: txnMetric, issues: issueMetric,
+      improvements: impMetric, trainings: trnMetric,
+    },
+    alerts: { soon, overdue, highRisk: issueMetric.highRisk, suspended },
+    statusDist,
+    priorityDist,
+    riskDist,
+    trend: trendWeeks(projectId),
+    workloadTop,
+    recent,
+    soonDays,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+const ROLE_DEF = {
+  requirements: [
+    { field: 'owner', name: '当前责任人', primary: true },
+    { field: 'se', name: '需求分析SE', primary: false },
+  ],
+  transactions: [
+    { field: 'lab', name: '实验室责任人', primary: true },
+    { field: 'site', name: '现场跟踪人', primary: false },
+  ],
+  issues: [{ field: 'owner', name: '责任人', primary: true }],
+  improvements: [{ field: 'owner', name: '责任人', primary: true }],
+  trainings: [{ field: 'trainer', name: '培训人', primary: true }],
+};
+
+const PERSON_COL = {
+  requirements: { owner: ['owner_emp_no', 'owner_name'], se: ['se_emp_no', 'se_name'] },
+  transactions: { lab: ['lab_owner_emp_no', 'lab_owner_name'], site: ['site_tracker_emp_no', 'site_tracker_name'] },
+  issues: { owner: ['owner_emp_no', 'owner_name'] },
+  improvements: { owner: ['owner_emp_no', 'owner_name'] },
+  trainings: { trainer: ['trainer_emp_no', 'trainer_name'] },
+};
+
+function weekBounds() {
+  const nowBj = new Date(Date.now() + 8 * 3600 * 1000);
+  const monday = startOfWeek(nowBj);
+  return { start: monday.toISOString(), end: new Date(monday.getTime() + 7 * 86400000).toISOString() };
+}
+
+function workloadRows(projectId, scope = 'primary', filters = {}) {
+  const settings = db.prepare('SELECT soon_days FROM project_settings WHERE project_id = ?').get(projectId);
+  const soonDays = settings?.soon_days ?? 7;
+  const now = new Date();
+  const { start: weekStart, end: weekEnd } = weekBounds();
+  const people = new Map();
+  const ensure = (emp, name) => {
+    if (!emp) return null;
+    if (!people.has(emp)) {
+      const user = db.prepare('SELECT id, department FROM users WHERE emp_no = ?').get(emp);
+      people.set(emp, {
+        emp_no: emp, name, department: user?.department || '—', user_id: user?.id || null,
+        modules: {}, total: 0, done: 0, unfinished: 0, overdue: 0, suspended: 0,
+        weekNew: 0, weekDone: 0,
+      });
+    }
+    return people.get(emp);
+  };
+
+  for (const [module, roles] of Object.entries(ROLE_DEF)) {
+    const records = db.prepare(`SELECT * FROM ${module} WHERE project_id = ? AND deleted_at IS NULL`).all(projectId);
+    for (const rec of records) {
+      const seenRoles = new Set();
+      for (const role of roles) {
+        if (scope === 'primary' && !role.primary) continue;
+        const cols = PERSON_COL[module][role.field];
+        const emp = rec[cols[0]];
+        if (!emp) continue;
+        if (filters.emp && emp !== filters.emp) continue;
+        const key = `${module}:${role.field}`;
+        if (seenRoles.has(key)) continue; // avoid double count same record same role
+        seenRoles.add(key);
+        const p = ensure(emp, rec[cols[1]]);
+        if (!p) continue;
+        if (!p.modules[module]) p.modules[module] = { total: 0, done: 0, unfinished: 0, overdue: 0 };
+        const done = isDone(module, rec.status);
+        const info = alertInfo(module, rec, soonDays, now);
+        const suspended = (SUSPENDED[module] || []).includes(rec.status);
+        p.modules[module].total += 1;
+        p.total += 1;
+        if (done) { p.done += 1; p.modules[module].done += 1; } else { p.unfinished += 1; p.modules[module].unfinished += 1; }
+        if (info.level === 'overdue') { p.overdue += 1; p.modules[module].overdue += 1; }
+        if (suspended) p.suspended += 1;
+        if (rec.created_at >= weekStart && rec.created_at < weekEnd) p.weekNew += 1;
+        if (done && rec.updated_at >= weekStart && rec.updated_at < weekEnd) p.weekDone += 1;
+      }
+    }
+  }
+  let rows = [...people.values()].map((p) => ({ ...p, rate: pct(p.done, p.total) }));
+  if (filters.department) rows = rows.filter((r) => r.department === filters.department);
+  rows.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'zh'));
+  return {
+    rows,
+    scope,
+    summary: {
+      people: rows.length,
+      total: rows.reduce((s, r) => s + r.total, 0),
+      done: rows.reduce((s, r) => s + r.done, 0),
+      overdue: rows.reduce((s, r) => s + r.overdue, 0),
+      avgRate: rows.length ? pct(rows.reduce((s, r) => s + r.done, 0), rows.reduce((s, r) => s + r.total, 0)) : 0,
+    },
+  };
+}
+
+function beijingRange(startDate, endDate) {
+  const start = new Date(`${startDate}T00:00:00+08:00`);
+  const end = new Date(`${endDate}T00:00:00+08:00`);
+  end.setDate(end.getDate() + 1);
+  return { startISO: start.toISOString(), endISO: end.toISOString() };
+}
+
+function inRange(iso, startISO, endISO) {
+  return !!iso && iso >= startISO && iso < endISO;
+}
+
+function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
+  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
+  const { startISO, endISO } = beijingRange(startDate, endDate);
+  const settings = db.prepare('SELECT soon_days FROM project_settings WHERE project_id = ?').get(projectId);
+  const soonDays = settings?.soon_days ?? 7;
+  const now = new Date();
+  const tbl = (m) => db.prepare(`SELECT * FROM ${m} WHERE project_id = ? AND deleted_at IS NULL`).all(projectId);
+  const requirements = tbl('requirements');
+  const transactions = tbl('transactions');
+  const issues = tbl('issues');
+  const improvements = tbl('improvements');
+  const trainings = tbl('trainings');
+
+  const statusChanged = (module, statuses) => {
+    const ph = statuses.map(() => '?').join(',');
+    return db.prepare(`SELECT DISTINCT record_id FROM business_histories WHERE project_id=? AND module=?
+      AND field='status' AND new_value IN (${ph}) AND created_at>=? AND created_at<?`)
+      .all(projectId, module, ...statuses, startISO, endISO).map((r) => r.record_id);
+  };
+  const doneReqIds = new Set(statusChanged('requirements', DONE_STATUS.requirements));
+  const doneTxnIds = new Set(statusChanged('transactions', ['关闭']));
+  const doneIssueIds = new Set(statusChanged('issues', ['关闭']));
+  const doneImpIds = new Set(statusChanged('improvements', ['关闭']));
+
+  const newReq = requirements.filter((r) => inRange(r.created_at, startISO, endISO));
+  const newTxn = transactions.filter((r) => inRange(r.created_at, startISO, endISO));
+  const newIssue = issues.filter((r) => inRange(r.created_at, startISO, endISO));
+  const newImp = improvements.filter((r) => inRange(r.created_at, startISO, endISO));
+  const changedReqIds = new Set(requirements.filter((r) => statusChanged('requirements', ['需求澄清', '方案分析', '待提交JDC', '待RAT评审', 'RAT已接纳', '开发中', '已交付', '关闭']).includes(r.id)).map((r) => r.id));
+
+  const progressCount = db.prepare(`SELECT COUNT(*) c FROM requirement_progress WHERE project_id=? AND created_at>=? AND created_at<?`)
+    .get(projectId, startISO, endISO).c;
+  const txnProgressCount = db.prepare(`SELECT COUNT(*) c FROM transaction_progress WHERE project_id=? AND created_at>=? AND created_at<?`)
+    .get(projectId, startISO, endISO).c;
+
+  const overdueOf = (module, rows) => rows.filter((r) => alertInfo(module, r, soonDays, now).level === 'overdue');
+  const unfinishedOf = (module, rows) => rows.filter((r) => !isDone(module, r.status));
+
+  const nextWeekStart = new Date(`${endDate}T00:00:00+08:00`);
+  nextWeekStart.setDate(nextWeekStart.getDate() + 1);
+  const nextWeekEnd = new Date(nextWeekStart.getTime() + 7 * 86400000);
+  const nwStartISO = nextWeekStart.toISOString();
+  const nwEndISO = nextWeekEnd.toISOString();
+  const planNextWeek = (rows, field = 'plan_date') => rows.filter((r) => r[field] && r[field] >= nwStartISO && r[field] < nwEndISO);
+
+  const workload = workloadRows(projectId, 'primary');
+
+  return {
+    project: { id: project.id, name: project.name, code: project.code, owner_name: project.owner_name },
+    period: { start: startDate, end: endDate },
+    generatedAt: new Date().toISOString(),
+    manual,
+    overall: {
+      newReq: newReq.length,
+      doneReq: requirements.filter((r) => doneReqIds.has(r.id)).length,
+      unfinishedReq: unfinishedOf('requirements', requirements).length,
+      newTxn: newTxn.length,
+      closedTxn: transactions.filter((r) => doneTxnIds.has(r.id)).length,
+      newIssue: newIssue.length,
+      closedIssue: issues.filter((r) => doneIssueIds.has(r.id)).length,
+      doneImp: improvements.filter((r) => doneImpIds.has(r.id)).length,
+    },
+    requirements: {
+      newList: newReq.map((r) => ({ title: r.title, priority: r.priority, status: r.status, owner_name: r.owner_name, plan_date: r.plan_date })),
+      changedCount: changedReqIds.size,
+      progressCount,
+      delivered: requirements.filter((r) => doneReqIds.has(r.id)).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
+      overdue: overdueOf('requirements', requirements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date, status: r.status })),
+    },
+    transactions: {
+      newList: newTxn.map((r) => ({ title: r.title, priority: r.priority, owner_name: r.lab_owner_name || r.site_tracker_name, plan_date: r.plan_date })),
+      progressCount: txnProgressCount,
+      closed: transactions.filter((r) => doneTxnIds.has(r.id)).map((r) => ({ title: r.title, owner_name: r.lab_owner_name })),
+      overdue: overdueOf('transactions', transactions).map((r) => ({ title: r.title, owner_name: r.lab_owner_name || r.site_tracker_name, plan_date: r.plan_date })),
+    },
+    issues: {
+      newField: newIssue.filter((r) => r.category === 'field').length,
+      newLab: newIssue.filter((r) => r.category === 'lab').length,
+      closed: issues.filter((r) => doneIssueIds.has(r.id)).length,
+      highRisk: issues.filter((r) => r.risk === '高' && r.status !== '关闭').map((r) => ({ title: r.title, owner_name: r.owner_name, customer: r.customer, plan_date: r.plan_date })),
+      suspended: issues.filter((r) => r.status === '挂起').length,
+      overdue: overdueOf('issues', issues).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date, risk: r.risk })),
+    },
+    improvements: {
+      newCount: newImp.length,
+      doneCount: improvements.filter((r) => doneImpIds.has(r.id)).length,
+      unfinished: unfinishedOf('improvements', improvements).length,
+      overdue: overdueOf('improvements', improvements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
+    },
+    trainings: {
+      planned: trainings.filter((r) => inRange(r.train_time, startISO, endISO)).map((r) => ({ title: r.title, trainer_name: r.trainer_name, train_time: r.train_time, status: r.status })),
+      completed: trainings.filter((r) => r.status === '完成' && inRange(r.updated_at, startISO, endISO)).map((r) => ({ title: r.title, trainer_name: r.trainer_name, train_time: r.train_time, material_url: r.material_url, video_url: r.video_url })),
+    },
+    risks: {
+      overdueTotal: overdueOf('requirements', requirements).length + overdueOf('transactions', transactions).length
+        + overdueOf('issues', issues).length + overdueOf('improvements', improvements).length,
+      highRisk: issues.filter((r) => r.risk === '高' && r.status !== '关闭').length,
+      items: [
+        ...overdueOf('requirements', requirements).map((r) => ({ module: '关键需求', title: r.title, owner: r.owner_name, plan_date: r.plan_date })),
+        ...overdueOf('transactions', transactions).map((r) => ({ module: '事务跟踪', title: r.title, owner: r.lab_owner_name || r.site_tracker_name, plan_date: r.plan_date })),
+        ...overdueOf('issues', issues).map((r) => ({ module: '问题', title: r.title, owner: r.owner_name, plan_date: r.plan_date })),
+        ...overdueOf('improvements', improvements).map((r) => ({ module: '回溯改进', title: r.title, owner: r.owner_name, plan_date: r.plan_date })),
+      ],
+    },
+    workload: workload.rows.map((r) => ({ name: r.name, weekNew: r.weekNew, weekDone: r.weekDone, unfinished: r.unfinished, overdue: r.overdue })),
+    nextWeek: {
+      requirements: planNextWeek(requirements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
+      transactions: planNextWeek(transactions).map((r) => ({ title: r.title, owner_name: r.lab_owner_name || r.site_tracker_name, plan_date: r.plan_date })),
+      improvements: planNextWeek(improvements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
+    },
+  };
+}
+
+module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange };
