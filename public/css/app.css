@@ -647,7 +647,7 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rp-tiny { font-size: 10.5px; color: var(--muted); margin: 6px 0 2px; }
 .rp-charts { display: flex; gap: 8px; align-items: stretch; margin: 6px 0 4px; width: 100%; }
 .rp-chart-box { border: 1px solid #e8eef7; border-radius: 8px; padding: 9px 10px; background: #fcfdff; box-sizing: border-box; display: flex; flex-direction: column; }
-.rp-cb-main { flex: 1 1 auto; min-width: 0; }
+.rp-cb-main { flex: 1 1 auto; min-width: 0; justify-content: space-between; }
 .rp-cb-side { flex: 0 0 206px; justify-content: space-between; }
 .rp-chart-title { font-size: 11px; font-weight: 600; color: #334155; margin-bottom: 3px; }
 .rp-legend { font-size: 10.5px; width: 100%; margin-top: 4px; }
@@ -696,7 +696,7 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rp-alert span { font-size: 10.5px; color: var(--ink-2); }
 .rp-alert em { font-size: 9.5px; color: var(--muted-2); font-style: normal; }
 /* 业务状态分布：每种业务一行图例，避免十几条状态混在一起看不清归属 */
-.rp-sl-rows { margin-top: 4px; }
+.rp-sl-rows { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line, #e5ebf5); }
 .rp-sl-row { display: flex; align-items: baseline; gap: 6px; font-size: 10px; color: var(--muted); line-height: 1.7; }
 .rp-sl-row > b { flex: 0 0 48px; font-weight: 600; color: var(--ink-2); }
 .rp-sl-items { display: flex; flex-wrap: wrap; gap: 1px 9px; min-width: 0; }

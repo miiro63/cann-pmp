@@ -407,30 +407,28 @@ function statusLegend(statusChart) {
     </div>`).join('')}</div>`;
 }
 
-/** 数据图表板块正文：PDF、Excel 内嵌图、页面预览三处同源 */
-function chartsBody(charts, { width = 330, height = 176 } = {}) {
+/** 数据图表板块正文：PDF、Excel 内嵌图、页面预览三处同源
+ *  左右两卡用表格骨架，同一行的单元格天然等高，避免 weasyprint 的 flex 拉伸不生效导致两边底边参差 */
+function chartsBody(charts, { width = 430, height = 176 } = {}) {
   return `<div class="chart-title">模块概览</div>
     ${moduleCards(charts)}
     ${alertCards(charts)}
-    <div class="chart-2col">
-      <div class="chart-box cb-main">
+    <table class="chart-2col"><tr>
+      <td class="cb-main">
         <div class="chart-title">业务状态分布</div>
         <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
         ${svgStacked(charts.statusChart || { groups: [], series: [], categories: [] }, { width, height })}
-      </div>
-      <div class="chart-box cb-side">
-        <div>
-          <div class="chart-title">优先级与风险分布</div>
-          <div style="text-align:center">${svgDonut(charts.priority, 92)}</div>
-          ${svgLegend(charts.priority)}
-        </div>
-        <div>
-          <div class="chart-title" style="margin-top:5px">问题风险分布</div>
-          ${riskBars(charts.riskDist)}
-        </div>
-      </div>
-    </div>
-    ${statusLegend(charts.statusChart)}`;
+        ${statusLegend(charts.statusChart)}
+      </td>
+      <td class="cb-gap"></td>
+      <td class="cb-side">
+        <div class="chart-title">优先级与风险分布</div>
+        <div style="text-align:center">${svgDonut(charts.priority, 104)}</div>
+        ${svgLegend(charts.priority)}
+        <div class="chart-title" style="margin-top:6px">问题风险分布</div>
+        ${riskBars(charts.riskDist)}
+      </td>
+    </tr></table>`;
 }
 
 // 周报正文样式：PDF、长图、Excel 内嵌图三处共用一份
@@ -484,9 +482,13 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .ac-num { font-size: 15pt; font-weight: 700; line-height: 1.15; }
     .ac-label { font-size: 8.2pt; color: #475569; }
     .ac-note { font-size: 7.2pt; color: #94a3b8; }
-    .chart-2col { display: flex; gap: 8px; width: 100%; margin-top: 7px; align-items: stretch; }
-    .chart-2col .cb-main { flex: 1 1 auto; min-width: 0; }
-    .chart-2col .cb-side { flex: 0 0 214px; justify-content: space-between; }
+    /* 两卡用表格骨架：同一行单元格天然等高，左右底边对齐；td 上直接画卡片边框 */
+    .chart-2col { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; margin: 8px 0 2px; }
+    .chart-2col td { padding: 9px 10px; border: 1px solid #e8eef7; background: #fcfdff; vertical-align: top; }
+    .chart-2col tr:nth-child(even) td { background: #fcfdff; }
+    .chart-2col td.cb-main { border-radius: 8px; }
+    .chart-2col td.cb-side { width: 214px; border-radius: 8px; }
+    .chart-2col td.cb-gap { width: 8px; padding: 0; border: 0; background: transparent; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 7.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
     .risk-bars { font-size: 8pt; }
@@ -510,12 +512,12 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .sec-charts { break-inside: avoid; page-break-inside: avoid; }
     .sec-risks { break-inside: avoid; page-break-inside: avoid; }
     .foot { margin-top: 16px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 8pt; }
-    .sl-rows { margin-top: 7px; border-top: 1px dashed #e5ebf5; padding-top: 6px; }
+    .sl-rows { margin-top: 8px; border-top: 1px dashed #e5ebf5; padding-top: 6px; }
     /* 用行内流而不是 flex：weasyprint 的 flex 收缩计算会让图例提前折行 */
-    .sl-row { display: block; font-size: 7.8pt; color: #475569; line-height: 1.75; }
-    .sl-row > b { display: inline-block; width: 54px; font-weight: 600; color: #334155; }
+    .sl-row { display: block; font-size: 7.6pt; color: #475569; line-height: 1.7; }
+    .sl-row > b { display: inline-block; width: 50px; font-weight: 600; color: #334155; }
     .sl-items { display: inline; }
-    .sl-items span { display: inline-block; white-space: nowrap; margin-right: 12px; }
+    .sl-items span { display: inline-block; white-space: nowrap; margin-right: 9px; }
     .sl-items i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; vertical-align: 1px; }
     .sl-items em { font-style: normal; font-weight: 700; color: #0f172a; }
 `;
@@ -820,7 +822,7 @@ async function weeklyReportExcel(report) {
     },
     async charts() {
       section(nextNo(), '数据图表', '模块概览、告警、业务状态分布、优先级与风险分布；与 PDF 同一张图');
-      await imageRow(await sectionImage(chartsBody(charts, { width: 340, height: 186 }), { width: 712 }));
+      await imageRow(await sectionImage(chartsBody(charts, { height: 186 }), { width: 712 }));
     },
     risks() {
       section(nextNo(), '关键风险');

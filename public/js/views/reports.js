@@ -233,9 +233,12 @@
         ${alertCards(charts)}
         <div class="rp-charts">
           <div class="rp-chart-box rp-cb-main">
-            <div class="rp-chart-title">业务状态分布</div>
-            <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
-            ${svgStacked(charts.statusChart, 330, 176)}
+            <div>
+              <div class="rp-chart-title">业务状态分布</div>
+              <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
+              ${svgStacked(charts.statusChart, 540, 196)}
+            </div>
+            ${statusLegend(charts.statusChart)}
           </div>
           <div class="rp-chart-box rp-cb-side">
             <div>
@@ -248,8 +251,7 @@
               ${riskBars(charts.riskDist)}
             </div>
           </div>
-        </div>
-        ${statusLegend(charts.statusChart)}`;
+        </div>`;
     }
 
     // 关键风险只保留一句话，完整清单落在「其他详细事项 · 风险明细」
