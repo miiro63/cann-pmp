@@ -47,6 +47,15 @@ Codespaces 的磁盘在**一个 Codespace 会话内**持久：
 npm run seed:force
 ```
 
+> ⚠️ `seed:force` 会**清空所有业务数据和你自己注册的账号**，只在确定要重置时使用。容器重建（Rebuild）只会执行 `npm run seed`，已有数据时自动跳过，不会清库。
+
+备份 / 恢复数据（`data/` 在 workspace 内，重建不丢）：
+
+```bash
+cp -r data data-backup      # 备份
+cp -r data-backup/. data/   # 恢复（先停止服务）
+```
+
 ## 服务管理
 
 配置了 `postAttachCommand`，每次连上 Codespace 会自动执行 `npm start`。手动控制：
@@ -64,6 +73,24 @@ npm start
 ```
 
 ## 常见问题
+
+### 终端里 `npm`、`apt-get`、`ll` 全都 command not found
+
+典型是容器的 `PATH` 没加载（常见于休眠恢复、重建后新开的终端）。先临时恢复 PATH：
+
+```bash
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+for d in /usr/local/share/nvm/versions/node/*/bin; do [ -x "$d/node" ] && export PATH="$d:$PATH"; done
+node -v && npm -v
+```
+
+`node -v` 能打印版本，说明只是环境变量问题，接着正常 `npm start` 即可。**关闭终端重开**通常也能自动恢复。
+
+如果连上面的命令都报错（比如 `export` 都没有），说明进了 recovery container：命令面板执行 **Codespaces: Rebuild Container**。重建不会删 `/workspaces` 里的代码与数据，但保险起见先备份：
+
+```bash
+cp -r data data-backup
+```
 
 ### git pull 之后满屏「Git LFS」和 `touch: cannot touch ... first-run-notice`
 
