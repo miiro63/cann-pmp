@@ -44,6 +44,8 @@
 
 ## 3. 快速启动
 
+> **不想在本地装环境？** 用 GitHub Codespaces，浏览器里点几下就能跑起来，详见 [docs/CODESPACES.md](docs/CODESPACES.md)。
+
 环境要求：Node.js **22.5+**（使用内置 `node:sqlite`）、Python 3（周报 PDF，需安装 `weasyprint`）。
 
 ```bash
@@ -89,7 +91,7 @@ cann-pmp/
 │   └── js/                   # api / utils / modules / components / views / app
 ├── tests/api.test.js         # 14 项接口与权限自动化测试
 ├── scripts/backup.js         # 数据库备份（VACUUM INTO）
-├── docs/                     # 架构、使用、部署文档
+├── docs/                     # 架构、使用、部署、Codespaces 文档
 └── .github/workflows/ci.yml  # 持续集成
 ```
 
@@ -159,6 +161,7 @@ node scripts/restore.js <备份文件>  # 恢复（自动先备份当前库）
 - [系统架构与数据模型](docs/ARCHITECTURE.md)
 - [用户使用说明](docs/USER_GUIDE.md)
 - [部署、备份与运维](docs/DEPLOYMENT.md)
+- [在 Codespaces 中运行（免安装）](docs/CODESPACES.md)
 
 ---
 

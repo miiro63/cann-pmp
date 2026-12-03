@@ -1,0 +1,106 @@
+# 在 GitHub Codespaces 中运行
+
+无需在本地安装任何东西，浏览器里即可获得一个完整的运行环境。
+
+## 前提
+
+仓库需要是 **public**（或你的账号有 Codespaces 额度）。免费账号每月 120 核时、15 GB 存储，本项目 4 核配置下每月可用约 30 小时。
+
+## 启动步骤
+
+1. 打开 `https://github.com/miiro63/cann-pmp`
+2. 点击绿色的 **Code** 按钮 → 选择 **Codespaces** 标签 → 点 **Create codespace on main**
+3. 等待首次构建，约 **3–5 分钟**。会自动完成：
+   - 安装 Node.js 22
+   - 安装 Python 3.12 + weasyprint（周报 PDF 依赖）
+   - 安装 Noto CJK 中文字体
+   - 执行 `npm ci` 安装依赖
+   - 执行 `npm run seed:force` 初始化演示数据
+   - 自动启动服务
+4. 构建完成后，编辑器右下角会弹提示「Your application running on port 3000 is available」，点 **Open in Browser** 即可
+
+如果没看到弹窗，打开左侧 **PORTS** 面板（或按 `Ctrl+Shift+P` 搜索 `Ports: Focus on Ports View`），找到 3000 端口，点击地球图标打开。
+
+## 登录账号
+
+| 角色 | 用户名 | 密码 |
+|---|---|---|
+| 超级管理员 | `admin` | `Cann@2024` |
+| 项目管理员 | `lihan` | `Cann@2024` |
+| 普通用户 | `wangyu` | `Cann@2024` |
+
+## 数据说明
+
+Codespaces 的磁盘在**一个 Codespace 会话内**持久：
+
+- 关闭浏览器、断开代码空间 → 数据保留
+- 重新打开同一个 Codespace → 数据还在
+- **删除 Codespace → 数据全部丢失**
+
+因此适合查看界面、演示、调试，不要把重要数据长期放在这里。
+
+想重置回初始演示数据：
+
+```bash
+npm run seed:force
+```
+
+## 服务管理
+
+配置了 `postAttachCommand`，每次连上 Codespace 会自动执行 `npm start`。手动控制：
+
+```bash
+npm start        # 前台启动（日志直接输出）
+npm run dev      # 同上
+```
+
+如果端口 3000 已被占用（重复启动导致），先释放：
+
+```bash
+fuser -k 3000/tcp
+npm start
+```
+
+## 常见问题
+
+### 页面显示「无法访问此网站」
+
+服务没启动。在终端执行 `npm start`，确认输出里有：
+
+```
+CANN PMP server running at http://0.0.0.0:3000
+```
+
+注意必须是 `0.0.0.0` 而非 `127.0.0.1`，否则 Codespaces 的端口转发无法访问。
+
+### 周报 PDF 下载失败
+
+缺 weasyprint 或中文字体。手动重装：
+
+```bash
+sudo apt-get install -y fonts-noto-cjk
+sudo pip3 install --break-system-packages weasyprint
+```
+
+### 启动报 `node:sqlite` 找不到
+
+Node 版本低于 22.5。检查并升级：
+
+```bash
+node -v
+```
+
+### 构建很慢或超时
+
+首次构建需要下载 Node 镜像和字体包。若失败，在命令面板执行 `Codespaces: Rebuild Container` 重试。
+
+## 与本地运行的差异
+
+| 项目 | 本地 | Codespaces |
+|---|---|---|
+| 数据持久性 | 永久 | 会话内 |
+| 访问地址 | `http://localhost:3000` | 自动转发的 https 链接 |
+| 公网可访问 | 否 | 可设为 Public 端口，但**不建议**（含演示密码） |
+| 成本 | 0 | 免费额度内 0 |
+
+若要把端口临时分享给别人看：PORTS 面板右键 3000 端口 → `Port Visibility` → `Public`。注意这会生成一个**任何人都能访问**的链接，演示密码 `Cann@2024` 仓库里就能查到，看完记得改回 `Private`。

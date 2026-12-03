@@ -1,0 +1,42 @@
+{
+  "name": "CANN 多项目研发管理平台",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.12"
+    }
+  },
+
+  "onCreateCommand": "sudo apt-get update && sudo apt-get install -y fonts-noto-cjk && sudo pip3 install --break-system-packages weasyprint",
+
+  "postCreateCommand": "npm ci && npm run seed:force",
+
+  "postAttachCommand": {
+    "server": "npm start"
+  },
+
+  "forwardPorts": [3000],
+
+  "portsAttributes": {
+    "3000": {
+      "label": "CANN PMP",
+      "onAutoForward": "openPreview",
+      "visibility": "private"
+    }
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  },
+
+  "remoteUser": "node"
+}
