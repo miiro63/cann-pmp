@@ -95,12 +95,27 @@ CANN PMP server running at http://0.0.0.0:3000
 
 ### 周报 PDF 下载失败
 
-缺 weasyprint 或中文字体。手动重装：
+浏览器直接显示 `{"error":"服务器内部错误，请稍后重试"}`，说明服务端在生成 PDF 时抛错。先跑自检：
+
+```bash
+npm run doctor
+```
+
+看 `[4] PDF 依赖` 两行是否都为 ✓。常见两种原因，手动修复：
 
 ```bash
 sudo apt-get install -y fonts-noto-cjk
 sudo pip3 install --break-system-packages weasyprint
 ```
+
+修复后**重启服务**（改了 python 环境需要重启才生效）：
+
+```bash
+fuser -k 3000/tcp
+npm start
+```
+
+现在下载失败时会直接提示具体原因（如「未安装 weasyprint」），不再是笼统的 500。
 
 ### 启动报 `node:sqlite` 找不到
 

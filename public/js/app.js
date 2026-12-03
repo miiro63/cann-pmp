@@ -62,7 +62,7 @@
           ${nav.map((g) => `<div class="side-group"><div class="side-label">${g.group}</div>
             ${g.items.filter((i) => {
               if (i.module && !s.access?.modules?.[i.module]?.view) return false;
-              if (i.key === 'reports' && !(s.access?.canReport || s.access?.isProjectAdmin)) return false;
+              if (i.key === 'reports' && !s.access?.canReport) return false;
               return true;
             }).map((i) => navItem(i, s.activeNav)).join('')}
           </div>`).join('')}

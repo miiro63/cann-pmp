@@ -31,6 +31,10 @@ function getAccess(user, projectId) {
   const membership = getMembership(projectId, user.id);
   const visible = isSuper || isGlobalAdmin || !!membership;
   const full = isSuper || isGlobalAdmin || (!!membership && (isProjectAdminRole || membership.role_in_project === 'admin'));
+  // 周报导出是独立能力：不跟随项目内全量权限，只认系统角色 + 显式授予的「生成周报」位。
+  // 因此被设为项目内管理员（role_in_project=admin）的普通用户，也不会自动获得周报导出。
+  const reportRole = isSuper || isGlobalAdmin || isProjectAdminRole;
+  const reportGranted = !!membership && membership.role_in_project === 'admin' && membership.perm_report === 1;
   const base = {
     project,
     isSuper,
@@ -46,7 +50,9 @@ function getAccess(user, projectId) {
     canExport: full || (!!membership && membership.perm_export === 1),
     canWorkload: full || (!!membership && membership.perm_workload === 1),
     canDashboard: full || (!!membership ? membership.perm_dashboard === 1 : true),
-    canReport: full || (!!membership && membership.perm_report === 1),
+    canReport: reportRole || reportGranted,
+    // 下载 PDF / Excel 文件比「查看统计」更敏感，仅限三类管理角色
+    canReportDownload: reportRole,
     canNotify: full || (!!membership && membership.perm_notify === 1),
     canAlert: full || (!!membership && membership.perm_alert === 1),
     canManageMembers: full,

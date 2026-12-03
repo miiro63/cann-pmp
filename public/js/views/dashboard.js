@@ -47,7 +47,7 @@
         </div>
         <div class="ph-actions">
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-scan">${icon('alert')}执行预警扫描</button>` : ''}
-          ${(App.state.access?.canReport || App.state.access?.isProjectAdmin) ? `<button class="btn btn-primary" id="btn-report">${icon('log')}生成项目周报</button>` : ''}
+          ${App.state.access?.canReport ? `<button class="btn btn-primary" id="btn-report">${icon('log')}生成项目周报</button>` : ''}
         </div>
       </div>
       <div id="dash-body">${U.skeletonTable(10)}</div>
@@ -75,7 +75,7 @@
     }
     const m = data.metrics;
     const alerts = data.alerts;
-    const canReport = App.state.access?.canReport || App.state.access?.isProjectAdmin;
+    const canReport = !!App.state.access?.canReport;
 
     const body = root.querySelector('#dash-body');
     body.innerHTML = `

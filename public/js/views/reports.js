@@ -57,7 +57,8 @@
   async function render(root) {
     const pid = App.state.projectId;
     const access = App.state.access || {};
-    const canReport = access.isSuper || access.canReport || access.isProjectAdmin;
+    const canReport = !!access.canReport;
+    const canDownload = !!access.canReportDownload;
     root.innerHTML = `<div class="page">
       <div class="page-head">
         <div class="ph-main"><div class="crumb">数据分析 · <b>${esc(App.state.project?.name || '')}</b></div><h1>项目周报</h1>
@@ -83,8 +84,8 @@
             <div class="report-meta">${esc(r.period_start)} ~ ${esc(r.period_end)} · 生成人 ${esc(r.generated_by_name || '—')} · ${fmtDateTime(r.generated_at)}</div>
           </div>
           <div class="report-actions">
-            <button class="btn btn-sm" data-pdf="${r.id}">${icon('download')}PDF</button>
-            <button class="btn btn-sm" data-xlsx="${r.id}">${icon('download')}Excel</button>
+            ${canDownload ? `<button class="btn btn-sm" data-pdf="${r.id}">${icon('download')}PDF</button>
+            <button class="btn btn-sm" data-xlsx="${r.id}">${icon('download')}Excel</button>` : ''}
           </div>
         </div>`).join('') : U.emptyState('暂无历史周报', '点击右上角「生成周报」创建第一期周报', canReport ? '<button class="btn btn-primary btn-sm" id="empty-gen">生成周报</button>' : '', 'log');
         const eg = box.querySelector('#empty-gen');
@@ -96,9 +97,15 @@
       }
     }
 
-    function download(id, format) {
-      U.toast(`正在生成 ${format.toUpperCase()} 文件…`);
-      U.download(`/api/projects/${pid}/reports/${id}/download?format=${format}`);
+    async function download(id, format) {
+      if (!canDownload) return U.toast('仅超级管理员、管理员与项目管理员可下载周报文件', 'error');
+      U.toast(`正在生成 ${format.toUpperCase()} 文件，较大的周期可能需要十几秒…`);
+      const safeName = `${App.state.project?.name || '项目'}-周报-${id.slice(0, 6)}.${format}`;
+      try {
+        await U.fetchDownload(`/api/projects/${pid}/reports/${id}/download?format=${format}`, safeName);
+      } catch (e) {
+        U.toast(e.message, 'error');
+      }
     }
 
     const genBtn = root.querySelector('#gen-report');
@@ -125,7 +132,7 @@
         footer: `<button class="btn" data-x="close">取消</button>
           <button class="btn" data-x="preview">预览统计</button>
           <button class="btn btn-primary" data-x="save">保存周报</button>
-          <button class="btn btn-primary" data-x="save-pdf">保存并下载 PDF</button>`,
+          ${canDownload ? '<button class="btn btn-primary" data-x="save-pdf">保存并下载 PDF</button>' : ''}`,
         onMount: (node, close) => {
           const start = node.querySelector('#r-start');
           const end = node.querySelector('#r-end');
@@ -169,7 +176,7 @@
           const save = async (download) => {
             const p = payload();
             if (!p.start || !p.end) return U.toast('请选择统计周期', 'error');
-            saveBtn.disabled = true; pdfBtn.disabled = true;
+            saveBtn.disabled = true; if (pdfBtn) pdfBtn.disabled = true;
             try {
               const res = await App.api.post(`/projects/${pid}/reports`, p);
               U.toast(`周报 v${res.version} 已保存`);
@@ -178,11 +185,11 @@
               if (download) download(res.id, 'pdf');
             } catch (e) {
               U.toast(e.message, 'error');
-              saveBtn.disabled = false; pdfBtn.disabled = false;
+              saveBtn.disabled = false; if (pdfBtn) pdfBtn.disabled = false;
             }
           };
           saveBtn.onclick = () => save(false);
-          pdfBtn.onclick = () => save(true);
+          if (pdfBtn) pdfBtn.onclick = () => save(true);
         },
       });
     };

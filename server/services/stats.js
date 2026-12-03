@@ -348,6 +348,7 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
       newCount: newImp.length,
       doneCount: improvements.filter((r) => doneImpIds.has(r.id)).length,
       unfinished: unfinishedOf('improvements', improvements).length,
+      unfinishedList: unfinishedOf('improvements', improvements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
       overdue: overdueOf('improvements', improvements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
     },
     trainings: {

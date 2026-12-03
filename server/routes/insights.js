@@ -76,7 +76,7 @@ router.get('/reports/default-period', auth.requireAuth, projectMiddleware, (req,
 });
 
 router.post('/reports/preview', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '只有管理员可以生成周报' });
+  if (!req.access.canReport) return res.status(403).json({ error: '没有生成周报的权限' });
   const def = lastNaturalWeek();
   const start = req.body?.start || def.start;
   const end = req.body?.end || def.end;
@@ -89,7 +89,7 @@ router.post('/reports/preview', auth.requireAuth, projectMiddleware, (req, res) 
 });
 
 router.post('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '只有管理员可以生成周报' });
+  if (!req.access.canReport) return res.status(403).json({ error: '没有生成周报的权限' });
   const def = lastNaturalWeek();
   const start = req.body?.start || def.start;
   const end = req.body?.end || def.end;
@@ -106,21 +106,22 @@ router.post('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
 });
 
 router.get('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有权限查看周报' });
+  if (!req.access.canReportDownload && !req.access.canReport) return res.status(403).json({ error: '没有权限查看周报' });
   const rows = db.prepare(`SELECT id,period_start,period_end,generated_by_name,generated_at,version,file_path
     FROM weekly_reports WHERE project_id=? ORDER BY generated_at DESC LIMIT 50`).all(req.project.id);
   res.json({ reports: rows });
 });
 
 router.get('/reports/:id', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有权限查看周报' });
+  if (!req.access.canReport) return res.status(403).json({ error: '没有权限查看周报' });
   const row = db.prepare('SELECT * FROM weekly_reports WHERE id=? AND project_id=?').get(req.params.id, req.project.id);
   if (!row) return res.status(404).json({ error: '周报不存在' });
   res.json({ report: { ...row, stats: JSON.parse(row.stats_json || '{}') } });
 });
 
-router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, (req, res, next) => {
-  if (!req.access.canReport && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有权限下载周报' });
+router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (req, res, next) => {
+  // 下载 PDF / Excel：仅超级管理员、管理员、项目管理员可执行
+  if (!req.access.canReportDownload) return res.status(403).json({ error: '仅超级管理员、管理员与项目管理员可下载周报文件' });
   const row = db.prepare('SELECT * FROM weekly_reports WHERE id=? AND project_id=?').get(req.params.id, req.project.id);
   if (!row) return res.status(404).json({ error: '周报不存在' });
   const stats = JSON.parse(row.stats_json || '{}');
@@ -129,19 +130,27 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, (req, r
   const filename = `${req.project.name}-周报-${row.period_start}-${row.period_end}`;
   try {
     if (format === 'xlsx') {
-      exporter.weeklyReportExcel(stats).then((buf) => {
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.xlsx')}`);
-        res.send(buf);
-        auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `下载周报 Excel（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
-      }).catch(next);
+      const buf = await exporter.weeklyReportExcel(stats);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.xlsx')}`);
+      res.setHeader('Content-Length', buf.length);
+      res.send(buf);
+      auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `下载周报 Excel（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
     } else {
-      const filePath = exporter.weeklyReportPdf(stats);
+      const filePath = await exporter.weeklyReportPdf(stats);
       db.prepare('UPDATE weekly_reports SET file_path=? WHERE id=?').run(filePath, row.id);
-      res.download(filePath, `${filename}.pdf`);
+      const buf = require('fs').readFileSync(filePath);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.pdf')}`);
+      res.setHeader('Content-Length', buf.length);
+      res.end(buf);
       auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `下载周报 PDF（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
     }
-  } catch (e) { next(e); }
+  } catch (e) {
+    console.error('[report download]', e.message, e.detail ? `\n${e.detail}` : '');
+    const msg = e.message && e.message.startsWith('PDF 生成失败') ? e.message : '文件生成失败，请稍后重试';
+    if (!res.headersSent) res.status(500).json({ error: msg });
+  }
 });
 
 module.exports = router;

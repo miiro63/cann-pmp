@@ -282,3 +282,39 @@ test('角色调整支持项目管理员', async () => {
   res = await admin.req(`/api/admin/users/${zhou.id}/role`, { method: 'POST', body: { role: 'user' } });
   assert.equal(res.status, 200);
 });
+
+test('周报导出仅限超管/管理员/项目管理员，项目内管理员也不行', async () => {
+  const created = await admin.req(`/api/projects/${projectId}/reports`, {
+    method: 'POST', body: { start: '2026-11-16', end: '2026-11-22', summary: '权限测试周报' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const reportId = created.data.id;
+
+  // 普通用户：连周报列表和下载都应拒绝
+  for (const path of [`/reports`, `/reports/${reportId}/download?format=pdf`, `/reports/${reportId}/download?format=xlsx`]) {
+    const res = await worker.req(`/api/projects/${projectId}${path}`, { raw: true });
+    assert.equal(res.status, 403, `${path} 应拒绝普通用户`);
+  }
+
+  // 普通用户被设为项目内管理员后依然不能下载
+  const members = await admin.req(`/api/projects/${projectId}/members`);
+  const wy = members.data.members.find((m) => m.emp_no === 'C0101');
+  assert.ok(wy, '王宇应是测试项目成员');
+  const promoted = await admin.req(`/api/projects/${projectId}/members/${wy.id}`, {
+    method: 'PATCH', body: { role_in_project: 'admin' },
+  });
+  assert.equal(promoted.status, 200, JSON.stringify(promoted.data));
+  const res2 = await worker.req(`/api/projects/${projectId}/reports/${reportId}/download?format=pdf`, { raw: true });
+  assert.equal(res2.status, 403, '项目内管理员不应获得周报导出权限');
+  await admin.req(`/api/projects/${projectId}/members/${wy.id}`, { method: 'PATCH', body: { role_in_project: 'member' } });
+
+  // 管理员可以下载 PDF 与 Excel
+  const adminClient = new Client();
+  await adminClient.login('lihan', 'Cann@2024');
+  const pdf = await adminClient.req(`/api/projects/${projectId}/reports/${reportId}/download?format=pdf`, { raw: true });
+  assert.equal(pdf.status, 200);
+  assert.match(pdf.headers.get('content-type') || '', /pdf/);
+  const xlsx = await adminClient.req(`/api/projects/${projectId}/reports/${reportId}/download?format=xlsx`, { raw: true });
+  assert.equal(xlsx.status, 200);
+  assert.match(xlsx.headers.get('content-type') || '', /spreadsheetml/);
+});

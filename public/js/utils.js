@@ -198,9 +198,30 @@
     a.remove();
   }
 
+  // 下载失败时服务端会返回 JSON 错误，直接点 a 标签会把整页跳到 JSON 上。
+  // 这个版本先用 fetch 取回，失败时弹提示，成功再用 Blob 保存。
+  async function fetchDownload(url, filename) {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    const type = res.headers.get('content-type') || '';
+    if (!res.ok || type.includes('application/json')) {
+      let msg = '下载失败，请稍后重试';
+      try { const j = await res.json(); if (j && j.error) msg = j.error; } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename || '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 4000);
+  }
+
   App.utils = {
     $, $$, esc, el, pad, fmtDate, fmtDateTime, fmtShort, fromNow, toLocalInput, toLocalDate, fromLocalInput,
     debounce, icon, avatar, initials, toast, confirmDialog, modal, emptyState, skeletonTable,
-    statusTone, statusBadge, priorityBadge, riskBadge, alertBadge, personCell, pct, download,
+    statusTone, statusBadge, priorityBadge, riskBadge, alertBadge, personCell, pct, download, fetchDownload,
   };
 })();

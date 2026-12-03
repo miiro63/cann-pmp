@@ -66,8 +66,22 @@ if (total > 0) {
   }
 }
 
-// 4. 前端资源
-console.log('\n[4] 前端资源');
+// 4. PDF 依赖（周报导出需要）
+console.log('\n[4] PDF 依赖');
+try {
+  const r = require('child_process').spawnSync('python3', ['-c', 'import weasyprint,sys;print(weasyprint.__version__)'], { encoding: 'utf8', timeout: 30000 });
+  if (r.status === 0) ok(`weasyprint ${String(r.stdout).trim()}`);
+  else { bad('weasyprint 不可用（周报 PDF 导出会失败）'); tip('sudo pip3 install --break-system-packages weasyprint'); }
+} catch (e) { bad(`无法调用 python3：${e.message}`); }
+try {
+  const r = require('child_process').spawnSync('fc-list', [':lang=zh'], { encoding: 'utf8', timeout: 20000 });
+  const count = String(r.stdout || '').split('\n').filter(Boolean).length;
+  if (count > 0) ok(`中文字体 ${count} 个`);
+  else { bad('缺少中文字体，PDF 中文会变方块'); tip('sudo apt-get install -y fonts-noto-cjk'); }
+} catch (e) { bad('未安装 fontconfig，无法检查中文字体'); }
+
+// 5. 前端资源
+console.log('\n[5] 前端资源');
 for (const f of ['public/index.html', 'public/js/views/auth.js', 'public/css/app.css']) {
   const p = path.join(__dirname, '..', f);
   if (fs.existsSync(p)) ok(f);

@@ -62,9 +62,12 @@ app.use('/api', (req, res) => res.status(404).json({ error: '接口不存在' })
 app.use((req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
 app.use((err, req, res, _next) => {
-  console.error('[server error]', err);
+  console.error('[server error]', err && err.stack ? err.stack : err);
   if (res.headersSent) return;
-  res.status(500).json({ error: '服务器内部错误，请稍后重试' });
+  // 下载类接口把失败原因直接带回给前端，避免只看到「服务器内部错误」
+  const isDownload = /\/download|\/export/.test(req.originalUrl || '');
+  const detail = err && err.message ? String(err.message).slice(0, 400) : '';
+  res.status(500).json({ error: isDownload && detail ? `文件生成失败：${detail}` : '服务器内部错误，请稍后重试' });
 });
 
 const server = app.listen(PORT, '0.0.0.0', () => {
@@ -98,3 +101,4 @@ setInterval(() => {
 }, 60 * 60 * 1000).unref();
 
 process.on('SIGTERM', () => server.close(() => process.exit(0)));
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e && e.stack ? e.stack : e));
