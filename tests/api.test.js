@@ -200,3 +200,85 @@ test('项目归档后禁止新增业务记录', async () => {
   res = await admin.req(`/api/projects/${projectId}/restore`, { method: 'POST' });
   assert.equal(res.status, 200);
 });
+
+test('管理员无需加入项目即可查看全部项目数据', async () => {
+  const adminClient = new Client();
+  const res = await adminClient.login('lihan', 'Cann@2024');
+  assert.equal(res.status, 200);
+  assert.equal(res.data.user.role, 'admin');
+
+  const list = await adminClient.req('/api/projects');
+  const ids = list.data.projects.map((p) => p.id);
+  assert.ok(ids.includes(projectId), '管理员应能看到未被加入的项目');
+
+  const dash = await adminClient.req(`/api/projects/${projectId}/dashboard`);
+  assert.equal(dash.status, 200, JSON.stringify(dash.data));
+
+  const reqs = await adminClient.req(`/api/projects/${projectId}/requirements?pageSize=5`);
+  assert.equal(reqs.status, 200);
+});
+
+test('项目管理员仅可见被加入的项目，且在项目内拥有管理员权限', async () => {
+  const pa = new Client();
+  let res = await pa.login('sunqian', 'Cann@2024');
+  assert.equal(res.status, 200);
+  assert.equal(res.data.user.role, 'project_admin');
+
+  const list = await pa.req('/api/projects');
+  const codes = list.data.projects.map((p) => p.code);
+  assert.deepEqual(codes, ['CANN-TRAIN'], '项目管理员应只看到被加入的项目');
+
+  res = await pa.req(`/api/projects/${projectId}/dashboard`);
+  assert.equal(res.status, 403, '未加入的项目应拒绝访问');
+
+  res = await pa.req('/api/projects/' + list.data.projects[0].id);
+  assert.equal(res.data.access.isProjectAdmin, true);
+  assert.equal(res.data.access.canDelete, true);
+});
+
+test('普通用户可申请加入项目，仅管理员可审批并即时生效', async () => {
+  const applicant = new Client();
+  let res = await applicant.login('zhengnan', 'Cann@2024');
+  assert.equal(res.status, 200);
+  assert.equal(res.data.user.role, 'user');
+
+  const avail = await applicant.req('/api/applications/available-projects');
+  assert.ok(avail.data.projects.some((p) => p.id === projectId), '测试项目应出现在可申请列表');
+
+  res = await applicant.req(`/api/projects/${projectId}/requirements?pageSize=5`);
+  assert.equal(res.status, 403, '申请前不应能访问项目数据');
+
+  res = await applicant.req('/api/applications', { method: 'POST', body: { project_id: projectId, reason: '自动化测试申请' } });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+
+  res = await applicant.req('/api/applications', { method: 'POST', body: { project_id: projectId } });
+  assert.equal(res.status, 409, '重复申请应被拒绝');
+
+  const mine = await applicant.req('/api/applications/mine');
+  const appId = mine.data.applications.find((a) => a.project_id === projectId).id;
+  assert.ok(appId);
+
+  res = await worker.req(`/api/applications/${appId}/approve`, { method: 'POST', body: { preset: 'view' } });
+  assert.equal(res.status, 403, '普通用户不能审批加入申请');
+
+  res = await admin.req(`/api/applications/${appId}/approve`, { method: 'POST', body: { preset: 'view', note: '自动化测试通过' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+
+  res = await applicant.req('/api/projects');
+  assert.ok(res.data.projects.some((p) => p.id === projectId), '审批通过后应出现在项目列表');
+
+  res = await applicant.req(`/api/projects/${projectId}/requirements?pageSize=5`);
+  assert.equal(res.status, 200);
+});
+
+test('角色调整支持项目管理员', async () => {
+  const users = await admin.req('/api/admin/users?keyword=周杰');
+  const zhou = users.data.users.find((u) => u.emp_no === 'C0106');
+  assert.ok(zhou);
+  let res = await admin.req(`/api/admin/users/${zhou.id}/role`, { method: 'POST', body: { role: 'project_admin' } });
+  assert.equal(res.status, 200);
+  const after = await admin.req('/api/admin/users?keyword=周杰');
+  assert.equal(after.data.users.find((u) => u.id === zhou.id).role, 'project_admin');
+  res = await admin.req(`/api/admin/users/${zhou.id}/role`, { method: 'POST', body: { role: 'user' } });
+  assert.equal(res.status, 200);
+});

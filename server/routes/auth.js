@@ -64,7 +64,7 @@ router.get('/auth/me', auth.requireAuth, (req, res) => {
   const memberships = db.prepare(`SELECT m.project_id, m.role_in_project, m.perm_view, m.perm_create, m.perm_edit, m.perm_delete,
     m.perm_export, m.perm_workload, m.perm_dashboard, m.perm_report, m.perm_notify, m.perm_alert, p.name, p.code, p.status
     FROM project_members m JOIN projects p ON p.id = m.project_id WHERE m.user_id = ? ORDER BY p.created_at ASC`).all(req.user.id);
-  const allProjects = req.user.role === 'super_admin'
+  const allProjects = ['super_admin', 'admin'].includes(req.user.role)
     ? db.prepare("SELECT id, name, code, status FROM projects ORDER BY created_at ASC").all()
     : null;
   res.json({ user: req.user, memberships, allProjects, serverTime: nowISO() });
@@ -146,13 +146,14 @@ router.post('/admin/users/:id/toggle', auth.requireAuth, auth.requireRole('super
 
 router.post('/admin/users/:id/role', auth.requireAuth, auth.requireRole('super_admin'), (req, res) => {
   const role = req.body?.role;
-  if (!['admin', 'user'].includes(role)) return res.status(400).json({ error: '角色取值非法' });
+  if (!['admin', 'project_admin', 'user'].includes(role)) return res.status(400).json({ error: '角色取值非法' });
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ error: '用户不存在' });
   if (user.role === 'super_admin') return res.status(403).json({ error: '不能修改超级管理员角色' });
   db.prepare('UPDATE users SET role=?, updated_at=? WHERE id=?').run(role, nowISO(), user.id);
-  sendNotification({ userId: user.id, projectId: null, type: 'permission', title: '角色权限已变更', content: `您的系统角色已调整为「${role === 'admin' ? '管理员' : '普通用户'}」。`, dedupeKey: `role:${user.id}:${nowISO()}` });
-  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'role_change', module: 'users', record_id: user.id, description: `将 ${user.name} 的角色调整为 ${role}`, before_data: { role: user.role }, after_data: { role }, ip: req.ip });
+  const ROLE_TEXT = { admin: '管理员', project_admin: '项目管理员', user: '普通用户' };
+  sendNotification({ userId: user.id, projectId: null, type: 'permission', title: '角色权限已变更', content: `您的系统角色已调整为「${ROLE_TEXT[role]}」。`, dedupeKey: `role:${user.id}:${nowISO()}` });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'role_change', module: 'users', record_id: user.id, description: `将 ${user.name} 的角色调整为 ${ROLE_TEXT[role]}`, before_data: { role: user.role }, after_data: { role }, ip: req.ip });
   res.json({ ok: true });
 });
 

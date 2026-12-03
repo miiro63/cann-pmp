@@ -24,9 +24,10 @@ const USERS = [
   { username: 'zhaomin', password: 'Cann@2024', name: '赵敏', emp: 'C0102', dept: '计算产品部', role: 'user' },
   { username: 'chenhao', password: 'Cann@2024', name: '陈昊', emp: 'C0103', dept: '测试部', role: 'user' },
   { username: 'liuyang', password: 'Cann@2024', name: '刘洋', emp: 'C0104', dept: '解决方案部', role: 'user' },
-  { username: 'sunqian', password: 'Cann@2024', name: '孙倩', emp: 'C0105', dept: '研发管理部', role: 'user' },
+  { username: 'sunqian', password: 'Cann@2024', name: '孙倩', emp: 'C0105', dept: '研发管理部', role: 'project_admin' },
   { username: 'zhoujie', password: 'Cann@2024', name: '周杰', emp: 'C0106', dept: '昇腾软件部', role: 'user' },
   { username: 'hefang', password: 'Cann@2024', name: '何芳', emp: 'C0107', dept: '质量部', role: 'user' },
+  { username: 'zhengnan', password: 'Cann@2024', name: '郑楠', emp: 'C0108', dept: '昇腾软件部', role: 'user' },
 ];
 
 const PENDING = [
@@ -36,7 +37,7 @@ const PENDING = [
 
 function reset() {
   const tables = ['sessions', 'requirement_progress', 'transaction_progress', 'business_histories', 'audit_logs', 'notifications',
-    'notification_rules', 'alert_records', 'weekly_reports', 'module_permissions', 'project_members', 'project_settings',
+    'notification_rules', 'alert_records', 'weekly_reports', 'module_permissions', 'project_members', 'project_applications', 'project_settings',
     'requirements', 'transactions', 'issues', 'improvements', 'trainings', 'files', 'projects', 'users'];
   for (const t of tables) db.prepare(`DELETE FROM ${t}`).run();
 }
@@ -104,6 +105,20 @@ function seed() {
         isOwner || isAdminUser || isSuper ? 1 : 0, 1, 1, isOwner || isSuper ? 1 : 0, 1, isOwner || isSuper || emp === 'C0105' ? 1 : 0, 1, isOwner || isSuper ? 1 : 0, isOwner || isSuper ? 1 : 0, isOwner || isSuper ? 1 : 0, dayISO(-130, 10)
       );
     }
+  }
+
+  // ---------------- 项目加入申请 ----------------
+  const appSeed = [
+    { emp: 'C0108', project: projects[1], status: 'pending', reason: '参与推理引擎在金融行业的适配验证，希望获取项目数据查看权限。', reviewer: null, note: null },
+    { emp: 'C0108', project: projects[2], status: 'rejected', reason: '希望参与历史版本算子库维护工作。', reviewer: users.C0002, note: '该版本已进入归档维护，暂不新增成员。' },
+  ];
+  for (const a of appSeed) {
+    const applicant = users[a.emp];
+    const ts = dayISO(-4, 10);
+    db.prepare(`INSERT INTO project_applications (id,project_id,user_id,reason,status,reviewer_id,reviewer_name,review_note,reviewed_at,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(uid(), a.project.id, applicant.id, a.reason, a.status,
+      a.reviewer ? a.reviewer.id : null, a.reviewer ? a.reviewer.name : null, a.note,
+      a.status === 'pending' ? null : dayISO(-3, 15), ts, ts);
   }
 
   const p1 = projects[0]; const p2 = projects[1]; const p3 = projects[2];
@@ -467,10 +482,12 @@ function seed() {
     VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`).run(uid(), p1.id, start, end, users.C0002.id, users.C0002.name, dayISO(-1, 18),
     report.manual.summary, report.manual.risks, report.manual.next, JSON.stringify(report));
 
-  console.log('初始化完成。');
-  console.log('超级管理员：admin / Cann@2024（张启明 C0001）');
-  console.log('项目管理员：lihan / Cann@2024（李涵 C0002）');
-  console.log('普通用户：wangyu / Cann@2024（王宇 C0101）');
+  console.log('初始化完成。演示账号（密码均为 Cann@2024）：');
+  console.log('  超级管理员   admin    张启明 C0001  可见全部项目');
+  console.log('  管理员       lihan    李涵   C0002  可见全部项目');
+  console.log('  项目管理员   sunqian  孙倩   C0105  仅可见 CANN-TRAIN');
+  console.log('  普通用户     wangyu   王宇   C0101  仅可见本人相关记录');
+  console.log('  待加入用户   zhengnan 郑楠   C0108  未加入项目，可演示项目申请');
 }
 
 seed();

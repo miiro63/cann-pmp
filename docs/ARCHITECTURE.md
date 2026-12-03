@@ -117,20 +117,19 @@ erDiagram
 
 ## 3. 权限矩阵
 
-| 能力 | 超级管理员 | 项目管理员 | 普通用户（默认） |
-|---|---|---|---|
-| 项目创建 / 物理删除 | ✓ | — | — |
-| 项目信息 / 归档 / 恢复 | 全部 | 授权项目 | — |
-| 成员与模块权限配置 | 全部 | 授权项目（不能改管理员） | — |
-| 业务查看范围 | 全部 | 项目全部 | 本人负责/参与/提交 |
-| 新增 | ✓ | ✓ | 需授权；默认关闭 |
-| 修改 | ✓ | ✓ | 需授权且仅本人记录；需求不可改责任人/组件 |
-| 删除 | ✓ | ✓ | 默认关闭，需显式授权 |
-| 导出 | ✓ | ✓ | 需授权 |
-| 人员工作量（全员） | ✓ | ✓ | 仅本人（需额外授权可看全员） |
-| 周报生成 | ✓ | ✓ | 需授权 |
-| 用户审批 / 启停 | ✓ | ✓（不能操作系统管理员） | — |
-| 全局审计日志 | ✓ | — | — |
+| 能力 | 超级管理员 | 管理员 | 项目管理员 | 普通用户（默认） |
+|---|---|---|---|---|
+| 项目可见范围 | 全部 | 全部（无需加入） | 仅被加入的项目 | 仅被加入的项目 |
+| 项目创建 / 物理删除 | ✓ | — | — | — |
+| 项目信息 / 归档 / 恢复 | 全部 | 全部 | 所属项目只读 | — |
+| 成员与模块权限配置 | 全部 | 全部 | 所属项目 | — |
+| 业务查看范围 | 全部项目 | 全部项目 | 所属项目全部 | 本人负责/参与/提交 |
+| 新增 / 修改 / 删除 | ✓ | ✓ | 所属项目 ✓ | 需授权；修改仅本人记录 |
+| 导出 / 工作量 / 周报 | ✓ | ✓ | 所属项目 ✓ | 需授权 |
+| 注册审批 / 启停账号 | ✓ | ✓ | — | — |
+| 调整系统角色 | ✓ | — | — | — |
+| 项目加入申请审批 | ✓ | ✓ | 所属项目 | 只能提交申请 |
+| 全局审计日志 | ✓ | — | — | — |
 
 权限校验链路：`attachUser` → `projectMiddleware`（成员身份 + 项目状态）→ `requireModuleAction`（模块权限）→ 记录级 `canViewRecord` / `isRecordOwner` → SQL `scopeFilter`。
 
@@ -142,6 +141,7 @@ erDiagram
 |---|---|---|
 | 认证 | `POST /auth/register` `POST /auth/login` `POST /auth/logout` `GET /auth/me` `POST /auth/password` | 注册、登录、会话、改密 |
 | 用户 | `GET /admin/users` `POST /admin/users/:id/approve|reject|toggle|role` | 审批与账号管理 |
+| 项目申请 | `GET /applications/available-projects` `GET/POST /applications` `GET /applications/mine` `POST /applications/:id/approve|reject` `DELETE /applications/:id` | 普通用户申请加入项目，管理员与项目管理员审批 |
 | 项目 | `GET/POST /projects` `GET/PATCH/DELETE /projects/:id` `POST /projects/:id/archive|restore` | 项目生命周期 |
 | 成员 | `GET/POST /projects/:id/members` `PATCH/DELETE /projects/:id/members/:memberId` | 成员与项目级权限 |
 | 配置 | `GET/PUT /projects/:id/settings` `PUT /projects/:id/module-permissions` | 预警/通知/模块权限 |

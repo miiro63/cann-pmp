@@ -11,6 +11,7 @@ const projectsRoutes = require('./routes/projects');
 const insightsRoutes = require('./routes/insights');
 const notificationsRoutes = require('./routes/notifications');
 const auditRoutes = require('./routes/audit');
+const applicationsRoutes = require('./routes/applications');
 const { runGlobalScan } = require('./services/alerts');
 const { STATUS, PRIORITIES } = require('./services/business');
 
@@ -32,6 +33,7 @@ app.use((req, res, next) => {
 app.use('/api', authRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/audit-logs', auditRoutes);
+app.use('/api', applicationsRoutes);
 app.use('/api/projects', projectsRoutes.router);
 
 for (const module of MODULES) {

@@ -12,6 +12,7 @@
     due_soon: { label: '即将到期', ico: 'clock', tone: 'b-amber' },
     overdue: { label: '任务超期', ico: 'alert', tone: 'b-red' },
     approval: { label: '注册审批', ico: 'users', tone: 'b-blue' },
+    project_apply: { label: '项目申请', ico: 'project', tone: 'b-teal' },
     permission: { label: '权限变更', ico: 'settings', tone: 'b-gray' },
     member: { label: '成员变更', ico: 'users', tone: 'b-gray' },
     training: { label: '培训安排', ico: 'train', tone: 'b-teal' },
@@ -86,7 +87,7 @@
     const list = root.querySelector('#notif-list');
     list.innerHTML = data.items.length ? data.items.map((n) => {
       const t = TYPES[n.type] || { label: n.type, ico: 'bell', tone: 'b-gray' };
-      return `<div class="notif-item ${n.is_read ? '' : 'unread'}" data-id="${n.id}" data-module="${esc(n.module || '')}" data-record="${esc(n.record_id || '')}">
+      return `<div class="notif-item ${n.is_read ? '' : 'unread'}" data-id="${n.id}" data-type="${esc(n.type || '')}" data-module="${esc(n.module || '')}" data-record="${esc(n.record_id || '')}">
         <div class="notif-ico ${t.tone}" style="background:currentColor"><span style="color:#fff;display:grid;place-items:center;width:100%;height:100%">${icon(t.ico)}</span></div>
         <div class="notif-main">
           <div class="notif-title">${n.is_read ? '' : '<span class="un-dot"></span>'}${esc(n.title)}</div>
@@ -102,13 +103,13 @@
         try {
           await App.api.post(`/notifications/${item.dataset.id}/read`);
           await App.loadUnread();
-          const module = item.dataset.module;
-          const recordId = item.dataset.record;
-          if (module && recordId && App.MODULES[module]) {
-            App.ui.openDetail(App.MODULES[module], recordId, { onChanged: () => render(root) });
-          }
           item.classList.remove('unread');
           const dot = item.querySelector('.un-dot'); if (dot) dot.remove();
+
+          const target = App.resolveNotifTarget(item.dataset);
+          if (!target) return;
+          if (target.hash) { location.hash = target.hash; return; }
+          App.ui.openDetail(App.MODULES[target.module], target.recordId, { onChanged: () => render(root) });
         } catch (e) { U.toast(e.message, 'error'); }
       };
     });

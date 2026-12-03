@@ -10,10 +10,14 @@
   };
   App.charts = [];
 
+  const ROLE_TEXT = { super_admin: '超级管理员', admin: '管理员', project_admin: '项目管理员', user: '普通用户' };
+  App.roleText = (role) => ROLE_TEXT[role] || '普通用户';
+
   const NAV = [
     { group: '概览', items: [
       { key: 'dashboard', label: '项目总览', icon: 'dashboard', hash: '#/dashboard' },
       { key: 'notifications', label: '消息通知', icon: 'bell', hash: '#/notifications', badge: true },
+      { key: 'applications', label: '项目申请', icon: 'plus', hash: '#/applications' },
     ] },
     {
       group: '业务管理', items: [
@@ -66,7 +70,7 @@
         <div class="side-foot">
           <div class="side-user">
             ${avatar(s.user.name)}
-            <div style="min-width:0"><div class="u-name">${esc(s.user.name)}</div><div class="u-role">${esc(s.user.role === 'super_admin' ? '超级管理员' : s.user.role === 'admin' ? '管理员' : s.user.department || '普通用户')}</div></div>
+            <div style="min-width:0"><div class="u-name">${esc(s.user.name)}</div><div class="u-role">${esc(App.roleText(s.user.role))}</div></div>
             <button class="u-more" id="side-user-menu" title="账号设置">${icon('settings')}</button>
           </div>
         </div>
@@ -150,7 +154,7 @@
       try {
         const data = await App.api.get('/notifications', { projectId: s.projectId, page: 1 });
         const list = menu.querySelector('#mini-notif-list');
-        list.innerHTML = data.items.length ? data.items.slice(0, 6).map((n) => `<div class="notif-item ${n.is_read ? '' : 'unread'}" data-id="${n.id}" data-module="${esc(n.module || '')}" data-record="${esc(n.record_id || '')}" style="padding:10px 13px">
+        list.innerHTML = data.items.length ? data.items.slice(0, 6).map((n) => `<div class="notif-item ${n.is_read ? '' : 'unread'}" data-id="${n.id}" data-type="${esc(n.type || '')}" data-module="${esc(n.module || '')}" data-record="${esc(n.record_id || '')}" style="padding:10px 13px">
           <div class="notif-main"><div class="notif-title">${n.is_read ? '' : '<span class="un-dot"></span>'}${esc(n.title)}</div>
           <div class="notif-meta">${U.fmtShort(n.created_at)}</div></div></div>`).join('') : '<div class="flow-empty">暂无通知</div>';
         list.querySelectorAll('[data-id]').forEach((item) => {
@@ -159,9 +163,10 @@
               await App.api.post(`/notifications/${item.dataset.id}/read`);
               await App.loadUnread();
               menu.remove();
-              if (item.dataset.module && item.dataset.record && App.MODULES[item.dataset.module]) {
-                App.ui.openDetail(App.MODULES[item.dataset.module], item.dataset.record);
-              } else location.hash = '#/notifications';
+              const target = App.resolveNotifTarget(item.dataset);
+              if (!target) { location.hash = '#/notifications'; return; }
+              if (target.hash) { location.hash = target.hash; return; }
+              App.ui.openDetail(App.MODULES[target.module], target.recordId);
             } catch (err) { U.toast(err.message, 'error'); }
           };
         });
@@ -243,7 +248,7 @@
       title: '个人信息', sub: '账号信息由管理员维护，如需变更部门或工号请联系管理员',
       body: `<div style="display:flex;gap:14px;align-items:center;margin-bottom:16px">${avatar(u.name, 'lg')}
         <div><div style="font-size:16px;font-weight:600">${esc(u.name)}</div>
-        <div class="small muted">${esc(u.role === 'super_admin' ? '超级管理员' : u.role === 'admin' ? '系统管理员' : '普通用户')} · ${esc(u.department)}</div></div></div>
+        <div class="small muted">${esc(App.roleText(u.role))} · ${esc(u.department)}</div></div></div>
         <div class="kv-grid two">
           <div class="kv"><div class="k">用户名</div><div class="v">${esc(u.username)}</div></div>
           <div class="kv"><div class="k">工号</div><div class="v">${esc(u.emp_no)}</div></div>
@@ -343,6 +348,7 @@
     users: () => App.views.users,
     audit: () => App.views.audit,
     settings: () => App.views.settings,
+    applications: () => App.views.applications,
   };
 
   App.route = async function route() {
@@ -383,6 +389,116 @@
     window.scrollTo({ top: 0 });
   };
 
+  // 通知点击去向解析（消息中心与铃铛下拉共用）
+  // 返回 { hash } 表示跳转页面，{ module, recordId } 表示打开业务记录详情，null 表示不处理。
+  const NOTIF_TARGETS = {
+    approval: () => {
+      if (!['super_admin', 'admin'].includes(App.state.user?.role)) return null;
+      // 直达待审批列表，省去手工筛选
+      App.state.userAdmin = { status: 'pending', keyword: '', page: 1 };
+      return { hash: '#/users' };
+    },
+    permission: () => (App.state.access?.isProjectAdmin ? { hash: '#/settings' } : null),
+    member: () => (App.state.access?.isProjectAdmin ? { hash: '#/settings' } : null),
+    training: () => ({ module: 'trainings' }),
+    project_apply: () => {
+      if (App.state.user?.role === 'user') return { hash: '#/applications' };
+      App.state.appState = { tab: 'review', status: 'pending' };
+      return { hash: '#/applications' };
+    },
+  };
+
+  // 同一 hash 时浏览器不触发 hashchange，需要手动重渲染
+  App.goto = function goto(hash) {
+    if (location.hash === hash) { if (App.state.user) App.route(); }
+    else location.hash = hash;
+  };
+
+  App.resolveNotifTarget = function resolveNotifTarget(n) {
+    const rule = NOTIF_TARGETS[n.type];
+    if (rule) {
+      const t = rule();
+      if (t && t.hash) return t;
+      if (t && t.module && n.record) return { module: t.module, recordId: n.record };
+    }
+    if (n.module && n.record && App.MODULES[n.module]) return { module: n.module, recordId: n.record };
+    return null;
+  };
+
+  // 尚未加入任何项目时的独立页：普通用户可直接在此提交加入申请
+  async function renderNoProject(root) {
+    const u = App.state.user || {};
+    const isGlobalAdmin = ['super_admin', 'admin'].includes(u.role);
+    root.innerHTML = `<div class="auth" style="grid-template-columns:1fr"><div class="auth-panel">
+      <div class="auth-card" style="text-align:left;width:min(660px,94vw)">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+          <div class="mark" style="width:34px;height:34px;border-radius:9px;background:#0a1b33;color:#fff;display:grid;place-items:center;font-weight:700">C</div>
+          <div><b style="font-size:14px">CANN 项目管理</b><div class="tiny muted" style="letter-spacing:.08em">PROJECT PLATFORM</div></div>
+        </div>
+        <div style="font-size:20px;font-weight:650;margin-bottom:6px">尚未加入任何项目</div>
+        <div class="sub" style="margin-bottom:14px">
+          当前账号（${esc(App.roleText(u.role))}）还没有可访问的项目。
+          ${isGlobalAdmin ? '系统中还没有项目，请先创建项目。' : '可在下方选择项目提交加入申请，审批通过后即可查看项目数据。'}
+        </div>
+        <div id="np-body">${U.skeletonTable(3)}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px">
+          <button class="btn btn-ghost" id="np-check">刷新状态</button>
+          <button class="btn" id="np-logout">退出登录</button>
+        </div>
+      </div></div></div>`;
+
+    root.querySelector('#np-logout').onclick = async () => {
+      try { await App.api.post('/auth/logout'); } catch { /* ignore */ }
+      localStorage.removeItem('cann:has-session');
+      App.start();
+    };
+    root.querySelector('#np-check').onclick = () => App.start();
+
+    const body = root.querySelector('#np-body');
+    let data;
+    try { data = await App.api.get('/applications/available-projects'); }
+    catch (e) { body.innerHTML = U.emptyState('无法加载项目列表', e.message); return; }
+
+    if (!data.projects.length) {
+      body.innerHTML = U.emptyState('暂无可申请的项目', isGlobalAdmin ? '系统中还没有可用项目' : '请联系管理员将您加入项目');
+      return;
+    }
+
+    body.innerHTML = `<div style="display:grid;gap:8px">${data.projects.map((p) => `
+      <div style="border:1px solid #e6ecf5;border-radius:10px;padding:12px 14px;display:flex;gap:12px;align-items:center;background:#fff">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13.5px;font-weight:600;color:#0f172a">${esc(p.name)}</div>
+          <div class="tiny muted" style="margin-top:3px">${esc(p.code || '未编号')} · 负责人 ${esc(p.owner_name || '-')} · ${p.member_count} 名成员</div>
+        </div>
+        ${isGlobalAdmin ? '<span class="badge b-blue plain">管理员可见</span>'
+          : p.applied ? '<span class="badge b-amber plain">审批中</span>'
+            : `<button class="btn btn-sm btn-primary" data-apply="${p.id}" data-name="${esc(p.name)}">申请加入</button>`}
+      </div>`).join('')}</div>`;
+
+    body.querySelectorAll('[data-apply]').forEach((b) => {
+      b.onclick = () => {
+        U.modal({
+          title: '申请加入项目',
+          sub: `目标项目：${b.dataset.name}`,
+          body: `<div class="field"><label>申请理由<span class="hint">选填，最多 300 字</span></label>
+            <textarea class="textarea" id="ap-reason" maxlength="300" placeholder="简要说明需要访问该项目的原因，便于审批人判断"></textarea></div>`,
+          footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">提交申请</button>',
+          onMount: (node, close) => {
+            node.querySelector('[data-x="close"]').onclick = close;
+            node.querySelector('[data-x="ok"]').onclick = async () => {
+              try {
+                await App.api.post('/applications', { project_id: b.dataset.apply, reason: node.querySelector('#ap-reason').value.trim() });
+                U.toast('申请已提交，等待管理员审批');
+                close();
+                App.start();
+              } catch (e) { U.toast(e.message, 'error'); }
+            };
+          },
+        });
+      };
+    });
+  }
+
   App.start = async function start() {
     document.getElementById('root').innerHTML = '<div class="boot"><div class="boot-mark">CANN</div><div class="boot-text">正在加载工作空间…</div></div>';
     // 首次访问（本地无会话标记）直接渲染登录页，避免一次必然 401 的探测请求
@@ -409,13 +525,7 @@
     } catch { /* ignore */ }
 
     if (!App.state.projects.length) {
-      document.getElementById('root').innerHTML = `<div class="auth" style="grid-template-columns:1fr"><div class="auth-panel">
-        <div class="auth-card" style="text-align:center">
-          <div style="font-size:22px;font-weight:650;margin-bottom:6px">暂无可访问的项目</div>
-          <div class="sub">当前账号尚未加入任何项目。请联系超级管理员创建项目或邀请您加入。</div>
-          <button class="btn" id="logout-empty" style="margin-top:8px">退出登录</button>
-        </div></div></div>`;
-      document.getElementById('logout-empty').onclick = async () => { await App.api.post('/auth/logout'); localStorage.removeItem('cann:has-session'); App.start(); };
+      await renderNoProject(document.getElementById('root'));
       return;
     }
 

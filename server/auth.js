@@ -99,7 +99,7 @@ function resetLoginRate(key) {
 }
 
 function validateRegistration({ username, password, name, emp_no, department }) {
-  if (!/^[A-Za-z0-9_]{5,10}$/.test(String(username || ''))) return '用户名需为 5-10 位字母、数字或下划线';
+  if (!/^[A-Za-z0-9_]{3,10}$/.test(String(username || ''))) return '用户名需为 3-10 位字母、数字或下划线';
   if (String(password || '').length < 8) return '密码至少 8 位';
   if (!name || String(name).trim().length < 1) return '请填写姓名';
   if (!/^[A-Za-z0-9-]{2,20}$/.test(String(emp_no || ''))) return '工号格式不正确（2-20 位字母、数字或短横线）';

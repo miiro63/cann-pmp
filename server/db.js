@@ -73,6 +73,24 @@ CREATE TABLE IF NOT EXISTS project_members (
   UNIQUE(project_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS project_applications (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_name TEXT,
+  review_note TEXT,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_app_pending ON project_applications(project_id, user_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS ix_app_user ON project_applications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_app_status ON project_applications(status, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS project_settings (
   project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
   soon_days INTEGER NOT NULL DEFAULT 7,

@@ -3,12 +3,6 @@
   const U = App.utils;
   const { esc, icon } = U;
 
-  const DEMO = [
-    { label: '超级管理员', user: 'admin', desc: '张启明 · 全部项目' },
-    { label: '项目管理员', user: 'lihan', desc: '李涵 · CANN-TRAIN' },
-    { label: '普通用户', user: 'wangyu', desc: '王宇 · 仅本人记录' },
-  ];
-
   function renderLogin(root, mode = 'login', prefill = '') {
     root.innerHTML = `
     <div class="auth">
@@ -46,10 +40,10 @@
               <div class="field"><label>密码</label><input class="input" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required></div>
               <button class="btn btn-primary btn-block" type="submit" style="margin-top:8px">登录</button>
             ` : `
-              <div class="field"><label>用户名<span class="hint">5-10 位字母、数字或下划线</span></label><input class="input" name="username" placeholder="如 zhangsan" maxlength="10" required></div>
+              <div class="field"><label>用户名<span class="hint">3-10 位字母、数字或下划线</span></label><input class="input" name="username" placeholder="如 zhangsan" maxlength="10" minlength="3" required></div>
               <div class="row2">
                 <div class="field"><label>姓名</label><input class="input" name="name" placeholder="真实姓名" required></div>
-                <div class="field"><label>工号</label><input class="input" name="emp_no" placeholder="如 C0123" required></div>
+                <div class="field"><label>工号</label><input class="input" name="emp_no" placeholder="如 00123321" required></div>
               </div>
               <div class="field"><label>部门</label><input class="input" name="department" placeholder="所属部门" required></div>
               <div class="field"><label>密码<span class="hint">至少 8 位</span></label><input class="input" name="password" type="password" placeholder="设置登录密码" autocomplete="new-password" required></div>
@@ -57,23 +51,12 @@
               <div class="auth-note">注册后状态为待审批，管理员审批通过后方可登录。</div>
             `}
           </form>
-          ${mode === 'login' ? `<div class="demo-box">
-            <b>演示账号 · 密码 Cann@2024</b>
-            ${DEMO.map((d) => `<div class="demo-row"><div><span style="color:#0f172a;font-weight:500">${d.label}</span> <span class="muted">${esc(d.desc)}</span></div><button data-demo="${d.user}">填入</button></div>`).join('')}
-          </div>` : ''}
         </div>
       </div>
     </div>`;
 
     root.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.onclick = () => renderLogin(root, btn.dataset.mode, mode === 'login' ? root.querySelector('#login-username')?.value || '' : '');
-    });
-    root.querySelectorAll('[data-demo]').forEach((btn) => {
-      btn.onclick = () => {
-        root.querySelector('#login-username').value = btn.dataset.demo;
-        root.querySelector('input[name="password"]').value = 'Cann@2024';
-        root.querySelector('input[name="password"]').focus();
-      };
     });
 
     const errorBox = root.querySelector('#auth-error');

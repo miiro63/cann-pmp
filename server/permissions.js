@@ -24,24 +24,34 @@ function getAccess(user, projectId) {
   const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
   if (!project) return null;
   const isSuper = user.role === 'super_admin';
+  // 管理员（admin）：全局角色，可见全部项目并按项目管理员口径拥有全部数据权限
+  const isGlobalAdmin = user.role === 'admin';
+  // 项目管理员（project_admin）：系统角色，仅在被加入的项目内拥有管理员权限
+  const isProjectAdminRole = user.role === 'project_admin';
   const membership = getMembership(projectId, user.id);
+  const visible = isSuper || isGlobalAdmin || !!membership;
+  const full = isSuper || isGlobalAdmin || (!!membership && (isProjectAdminRole || membership.role_in_project === 'admin'));
   const base = {
     project,
     isSuper,
+    isGlobalAdmin,
+    isProjectAdminRole,
     membership,
-    isProjectAdmin: isSuper || (membership && membership.role_in_project === 'admin') || user.role === 'admin' && !!membership,
-    viewAll: isSuper || (membership && membership.role_in_project === 'admin') || (membership && membership.perm_view === 1),
-    canCreate: isSuper || (membership ? membership.perm_create === 1 || membership.role_in_project === 'admin' : false),
-    canEdit: isSuper || (membership ? membership.perm_edit === 1 || membership.role_in_project === 'admin' : false),
-    canDelete: isSuper || (membership ? membership.perm_delete === 1 || membership.role_in_project === 'admin' : false),
-    canExport: isSuper || (membership ? membership.perm_export === 1 || membership.role_in_project === 'admin' : false),
-    canWorkload: isSuper || (membership ? membership.perm_workload === 1 || membership.role_in_project === 'admin' : false),
-    canDashboard: isSuper || (membership ? membership.perm_dashboard === 1 || membership.role_in_project === 'admin' : true),
-    canReport: isSuper || (membership ? membership.perm_report === 1 || membership.role_in_project === 'admin' : false),
-    canNotify: isSuper || (membership ? membership.perm_notify === 1 || membership.role_in_project === 'admin' : false),
-    canAlert: isSuper || (membership ? membership.perm_alert === 1 || membership.role_in_project === 'admin' : false),
+    visible,
+    isProjectAdmin: full,
+    viewAll: full || (!!membership && membership.perm_view === 1),
+    canCreate: full || (!!membership && membership.perm_create === 1),
+    canEdit: full || (!!membership && membership.perm_edit === 1),
+    canDelete: full || (!!membership && membership.perm_delete === 1),
+    canExport: full || (!!membership && membership.perm_export === 1),
+    canWorkload: full || (!!membership && membership.perm_workload === 1),
+    canDashboard: full || (!!membership ? membership.perm_dashboard === 1 : true),
+    canReport: full || (!!membership && membership.perm_report === 1),
+    canNotify: full || (!!membership && membership.perm_notify === 1),
+    canAlert: full || (!!membership && membership.perm_alert === 1),
+    canManageMembers: full,
+    canManageSettings: full,
   };
-  base.visible = isSuper || !!membership;
   base.modules = {};
   for (const m of MODULES) {
     const mp = membership ? getModulePermission(projectId, user.id, m) : null;

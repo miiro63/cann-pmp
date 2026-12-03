@@ -3,7 +3,7 @@
   const U = App.utils;
   const { esc, icon, fmtDateTime, fmtDate, personCell, avatar } = U;
 
-  const ROLE_LABEL = { super_admin: '超级管理员', admin: '管理员', user: '普通用户' };
+  const ROLE_LABEL = { super_admin: '超级管理员', admin: '管理员', project_admin: '项目管理员', user: '普通用户' };
   const STATUS_LABEL = { pending: '待审批', active: '已启用', disabled: '已禁用', rejected: '已拒绝' };
   const STATUS_TONE = { pending: 'b-amber', active: 'b-green', disabled: 'b-gray', rejected: 'b-red' };
   const ACTION_LABEL = {
@@ -12,6 +12,7 @@
     password: '修改密码', user_approve: '审批通过', user_reject: '拒绝注册', user_toggle: '启停账号', role_change: '调整角色',
     project_create: '创建项目', project_update: '修改项目', project_archive: '归档项目', project_restore: '恢复项目',
     project_delete: '删除项目', member_add: '添加成员', member_remove: '移除成员', member_perm: '配置成员权限',
+    application_submit: '提交项目申请', application_approve: '通过项目申请', application_reject: '拒绝项目申请',
     module_perm: '配置模块权限', settings_update: '修改项目配置', alert_scan: '执行预警扫描', log_delete: '删除审计日志',
   };
   const PERMS = [
@@ -59,7 +60,7 @@
           <td><div class="t-person">${avatar(u.name, 'sm')}<div><div class="nm">${esc(u.name)}</div><div class="emp">@${esc(u.username)}</div></div></div></td>
           <td><span class="t-mono">${esc(u.emp_no)}</span></td>
           <td><span class="t-mute">${esc(u.department)}</span></td>
-          <td><span class="badge ${u.role === 'super_admin' ? 'b-violet' : u.role === 'admin' ? 'b-blue' : 'b-gray'} plain">${ROLE_LABEL[u.role]}</span></td>
+          <td><span class="badge ${u.role === 'super_admin' ? 'b-violet' : u.role === 'admin' ? 'b-blue' : u.role === 'project_admin' ? 'b-teal' : 'b-gray'} plain">${ROLE_LABEL[u.role]}</span></td>
           <td><span class="badge ${STATUS_TONE[u.status]}">${STATUS_LABEL[u.status]}</span></td>
           <td><span class="t-mono">${fmtDate(u.created_at)}</span></td>
           <td style="text-align:right">
@@ -106,11 +107,12 @@
       box.querySelectorAll('[data-role]').forEach((b) => {
         b.onclick = () => {
           U.modal({
-            title: '调整系统角色', sub: '管理员可管理授权项目；普通用户仅可访问本人负责的业务记录',
+            title: '调整系统角色', sub: '不同角色决定项目可见范围与数据权限',
             body: `<div class="field"><label>角色</label><select class="select" id="role-select">
-              <option value="user" ${b.dataset.current === 'user' ? 'selected' : ''}>普通用户</option>
-              <option value="admin" ${b.dataset.current === 'admin' ? 'selected' : ''}>管理员</option></select></div>
-              <div class="small muted mt8">角色调整会立即生效，并通过站内通知告知该用户。</div>`,
+              <option value="user" ${b.dataset.current === 'user' ? 'selected' : ''}>普通用户 · 仅可见被加入项目中与本人相关的记录</option>
+              <option value="project_admin" ${b.dataset.current === 'project_admin' ? 'selected' : ''}>项目管理员 · 可见并管理被加入项目，其他项目不可见</option>
+              <option value="admin" ${b.dataset.current === 'admin' ? 'selected' : ''}>管理员 · 可见全部项目数据</option></select></div>
+              <div class="small muted mt8">超级管理员始终可见全部项目；角色调整立即生效并通过站内通知告知该用户。</div>`,
             footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">确认调整</button>',
             onMount: (node, close) => {
               node.querySelector('[data-x="close"]').onclick = close;
@@ -313,7 +315,8 @@
           <thead><tr><th>成员</th><th>角色</th>${shortPerms.map(([, l]) => `<th class="num" style="width:44px">${l}</th>`).join('')}<th style="text-align:right;width:126px">操作</th></tr></thead>
           <tbody>${data.members.map((m) => `<tr>
             <td><div class="t-person">${avatar(m.name, 'sm')}<div><div class="nm">${esc(m.name)}</div><div class="emp">${esc(m.emp_no)} · ${esc(m.department)}</div></div></div></td>
-            <td><span class="badge ${m.role_in_project === 'admin' ? 'b-violet' : 'b-gray'} plain">${m.role_in_project === 'admin' ? '项目管理员' : '成员'}</span></td>
+            <td><span class="badge ${m.role_in_project === 'admin' ? 'b-violet' : 'b-gray'} plain">${m.role_in_project === 'admin' ? '项目内管理员' : '成员'}</span>
+              ${m.role !== 'user' ? `<div class="tiny muted" style="margin-top:2px">系统角色：${ROLE_LABEL[m.role] || m.role}</div>` : ''}</td>
             ${shortPerms.map(([k]) => `<td style="text-align:center">${m[k] ? `<span style="color:#0f8f68;font-weight:600">✓</span>` : '<span style="color:#cbd5e1">—</span>'}</td>`).join('')}
             <td style="text-align:right"><div class="flex" style="justify-content:flex-end;gap:2px">
               <button class="btn btn-sm" data-edit="${m.id}">权限</button>
@@ -359,7 +362,7 @@
               </div>
               ${App.state.user.role === 'super_admin' ? `<div class="field mt12"><label>项目角色</label><select class="select" id="member-role" style="max-width:220px">
                 <option value="member" ${m.role_in_project === 'member' ? 'selected' : ''}>成员</option>
-                <option value="admin" ${m.role_in_project === 'admin' ? 'selected' : ''}>项目管理员</option></select></div>` : ''}
+                <option value="admin" ${m.role_in_project === 'admin' ? 'selected' : ''}>项目内管理员</option></select></div>` : ''}
               <div class="form-section">模块级权限（不配置则继承项目级权限）</div>
               <table class="matrix"><thead><tr><th>模块</th><th>查看</th><th>新增</th><th>修改</th><th>删除</th></tr></thead><tbody>
                 ${Object.entries(App.MODULES).map(([key, conf]) => {
