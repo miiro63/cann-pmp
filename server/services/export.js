@@ -5,7 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { db, nowISO, uid } = require('../db');
 const { exportColumns } = require('./business');
-const { reportCharts } = require('./stats');
+const { reportCharts, REPORT_SECTION_TITLE, normalizeLayout } = require('./stats');
 
 function fmtDateTime(iso) {
   if (!iso) return '';
@@ -396,18 +396,77 @@ function riskBars(dist) {
   </div>`).join('')}</div>`;
 }
 
+const CN_NO = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+
 function reportHtml(report, projectName) {
   const r = report;
   const period = `${r.period.start} 至 ${r.period.end}`;
   const charts = r.charts || reportCharts(r);
   const riskSum = r.risks.summary || { items: [], total: 0, rest: 0 };
-  const riskRows = r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]);
+  const riskRows = r.risks.items.map((i) => [i.module, i.title, personName(i.owner), fmtDate(i.plan_date)]);
   const nextRows = [...r.nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
     ...r.nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
     ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)])];
   const trainingRows = [...r.trainings.planned.map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), t.status]),
     ...r.trainings.completed.map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), '完成'])];
   const nextMilestones = (r.milestones || []).filter((m) => m.happen_date >= r.period.start);
+
+  // 板块顺序 / 隐藏项由编辑页保存的 layout 决定，缺省时用默认顺序
+  const layout = normalizeLayout(r.layout, r);
+  const bodyOf = {
+    goal: () => (r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'),
+    summary: () => (r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'),
+    timeline: () => svgTimeline(r.timeline || { tracks: [], total: 0 }),
+    charts: () => `
+    <div class="chart-title">模块概览</div>
+    ${moduleCards(charts)}
+    ${alertCards(charts)}
+    <div class="chart-2col">
+      <div class="chart-box cb-main">
+        <div class="chart-title">业务状态分布</div>
+        <div class="chart-note">按模块拆分当前状态</div>
+        ${svgStacked(charts.statusChart, { width: 330, height: 176 })}
+      </div>
+      <div class="chart-box cb-side">
+        <div>
+          <div class="chart-title">优先级与风险分布</div>
+          <div style="text-align:center">${svgDonut(charts.priority, 92)}</div>
+          ${svgLegend(charts.priority)}
+        </div>
+        <div>
+          <div class="chart-title" style="margin-top:5px">问题风险分布</div>
+          ${riskBars(charts.riskDist)}
+        </div>
+      </div>
+    </div>`,
+    risks: () => `
+    <div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
+    ${dupRisk(r) ? '' : `<div class="manual">${escapeHtml(r.manual.risks)}</div>`}
+    ${riskSum.items.length ? `<ul class="risk-list">${riskSum.items.map((x) => `<li class="${x.level}">${escapeHtml(x.title)}<span class="rk-meta">${escapeHtml(x.note || '')}</span></li>`).join('')}</ul>` : ''}
+    <div class="risk-meta">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「其他详细事项」风险明细` : ''}</div>`,
+    details: () => `
+    <div class="sub-title">风险明细（超期事项与未闭环高风险问题，共 ${r.risks.items.length} 项）</div>
+    ${sectionTable(['模块', '事项', '责任人', '计划时间'], riskRows)}
+    <p class="tiny-note">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</p>
+    ${sectionTable(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
+    <p class="tiny-note">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</p>
+    ${sectionTable(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]))}
+    <p class="tiny-note">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</p>
+    ${sectionTable(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]))}
+    <p class="tiny-note">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</p>
+    <p class="tiny-note">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</p>
+    ${sectionTable(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}`,
+    next: () => `
+    ${sectionTable(['模块', '事项', '责任人', '计划时间'], nextRows)}
+    ${r.manual && r.manual.next ? `<div class="manual">${escapeHtml(r.manual.next)}</div>` : ''}
+    ${nextMilestones.length ? `<div class="tiny-note">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${m.happen_date} ${escapeHtml(m.title)}`).join('　|　')}</div>` : ''}`,
+    matrix: () => matrixHtml(r.memberMatrix),
+  };
+  const visible = layout.order.filter((k) => bodyOf[k] && !layout.hidden.includes(k));
+  // 每个板块包一层，便于整块换页；图表区整块不拆页，避免标题与图分居两页
+  const content = visible
+    .map((k, i) => `<section class="sec sec-${k}"><h2>${CN_NO[i] || i + 1}、${REPORT_SECTION_TITLE[k]}</h2>\n${bodyOf[k]()}</section>`)
+    .join('\n');
 
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     @page { size: A4; margin: 16mm 14mm 14mm 14mm; @bottom-center { content: "第 " counter(page) " / " counter(pages) " 页"; font-size: 9pt; color: #94a3b8; } }
@@ -433,10 +492,12 @@ function reportHtml(report, projectName) {
       content: ''; position: absolute; left: 2px; top: 9px; width: 6px; height: 6px; border-radius: 50%; background: #d97706;
     }
     .risk-list li.high::before { background: #cf2b2b; }
+    .risk-list li.risk::before { background: #cf2b2b; }
+    .risk-list li.delay::before { background: #e11d48; }
     .risk-list .rk-meta { color: #94a3b8; font-size: 8.4pt; margin-left: 6px; }
     .sub-title { font-size: 9.8pt; font-weight: 700; color: #334155; margin: 8px 0 4px; padding-left: 7px; border-left: 3px solid #1d4ed8; line-height: 1.3; }
     .charts { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 4px; width: 100%; }
-    .chart-box { border: 1px solid #e8eef7; border-radius: 8px; padding: 9px 10px; background: #fcfdff; box-sizing: border-box; }
+    .chart-box { border: 1px solid #e8eef7; border-radius: 8px; padding: 9px 10px; background: #fcfdff; box-sizing: border-box; display: flex; flex-direction: column; }
     .chart-title { font-size: 9pt; font-weight: 600; color: #334155; margin-bottom: 4px; }
     .chart-note { font-size: 7.6pt; color: #94a3b8; }
     .legend { font-size: 8.4pt; width: 100%; margin-top: 4px; }
@@ -459,7 +520,9 @@ function reportHtml(report, projectName) {
     .ac-num { font-size: 15pt; font-weight: 700; line-height: 1.15; }
     .ac-label { font-size: 8.2pt; color: #475569; }
     .ac-note { font-size: 7.2pt; color: #94a3b8; }
-    .chart-2col { display: flex; gap: 8px; width: 100%; margin-top: 7px; align-items: flex-start; }
+    .chart-2col { display: flex; gap: 8px; width: 100%; margin-top: 7px; align-items: stretch; }
+    .chart-2col .cb-main { flex: 1 1 auto; min-width: 0; }
+    .chart-2col .cb-side { flex: 0 0 214px; justify-content: space-between; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 7.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
     .risk-bars { font-size: 8pt; }
@@ -479,67 +542,17 @@ function reportHtml(report, projectName) {
     td.warn { color: #cf2b2b; font-weight: 700; }
     .mono { font-family: monospace; }
     .tiny-note { font-size: 7.8pt; color: #94a3b8; margin-top: 4px; }
+    .sec { break-inside: auto; }
+    .sec-charts { break-inside: avoid; page-break-inside: avoid; }
+    .sec-risks { break-inside: avoid; page-break-inside: avoid; }
     .foot { margin-top: 16px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 8pt; }
   </style></head><body>
     <div class="brand">CANN PROJECT MANAGEMENT PLATFORM</div>
-    <h1>CANN 项目研发周报</h1>
-    <div class="sub">${escapeHtml(projectName)} · 统计周期 ${period}（北京时间）</div>
+    <h1>${escapeHtml(projectName)}周报</h1>
+    <div class="sub">统计周期 ${period}（北京时间）</div>
     <div class="meta"><span>项目编号：${escapeHtml(r.project.code || '—')}</span><span>项目负责人：${escapeHtml(r.project.owner_name || '—')}</span><span>生成时间：${fmtDateTime(r.generatedAt)}</span></div>
 
-    <h2>一、项目目标</h2>
-    ${r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'}
-
-    <h2>二、一句话进展（本周总结）</h2>
-    ${r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'}
-
-    <h2>三、数据图表</h2>
-    <div class="chart-title">模块概览</div>
-    ${moduleCards(charts)}
-    ${alertCards(charts)}
-    <div class="chart-2col">
-      <div class="chart-box" style="flex:1 1 auto;min-width:0">
-        <div class="chart-title">业务状态分布</div>
-        <div class="chart-note">按模块拆分当前状态</div>
-        ${svgStacked(charts.statusChart, { width: 330, height: 150 })}
-      </div>
-      <div class="chart-box" style="flex:0 0 210px">
-        <div class="chart-title">优先级与风险分布</div>
-        <div style="text-align:center">${svgDonut(charts.priority, 96)}</div>
-        ${svgLegend(charts.priority)}
-        <div class="chart-title" style="margin-top:5px">问题风险分布</div>
-        ${riskBars(charts.riskDist)}
-      </div>
-    </div>
-
-    <h2>四、关键风险</h2>
-    <div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
-    ${dupRisk(r) ? '' : `<div class="manual">${escapeHtml(r.manual.risks)}</div>`}
-    ${riskSum.items.length ? `<ul class="risk-list">${riskSum.items.map((x) => `<li class="${x.level}">${escapeHtml(x.title)}<span class="rk-meta">${escapeHtml(x.owner ? `${x.owner} · ` : '')}${x.level === 'high' ? '高风险未闭环' : `超期 ${x.days} 天`}</span></li>`).join('')}</ul>` : ''}
-    <div class="risk-meta">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「七、其他详细事项」风险明细` : ''}</div>
-
-    <h2>五、事项时间轴</h2>
-    ${svgTimeline(r.timeline || { tracks: [], total: 0 })}
-
-    <h2>六、下周工作安排</h2>
-    ${sectionTable(['模块', '事项', '责任人', '计划时间'], nextRows)}
-    ${r.manual && r.manual.next ? `<div class="manual">${escapeHtml(r.manual.next)}</div>` : ''}
-    ${nextMilestones.length ? `<div class="tiny-note">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${m.happen_date} ${escapeHtml(m.title)}`).join('　|　')}</div>` : ''}
-
-    <h2>七、其他详细事项</h2>
-    <div class="sub-title">风险明细（超期事项与未闭环高风险问题，共 ${r.risks.items.length} 项）</div>
-    ${sectionTable(['模块', '事项', '责任人', '计划时间'], riskRows)}
-    <p class="tiny-note">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</p>
-    ${sectionTable(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
-    <p class="tiny-note">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</p>
-    ${sectionTable(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]))}
-    <p class="tiny-note">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</p>
-    ${sectionTable(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]))}
-    <p class="tiny-note">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</p>
-    <p class="tiny-note">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</p>
-    ${sectionTable(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}
-
-    <h2>八、项目人员矩阵</h2>
-    ${matrixHtml(r.memberMatrix)}
+    ${content}
 
     <div class="foot">本报告由 CANN 项目管理平台自动生成，统计数据来源于平台业务数据库，统计口径为北京时间自然周（周一至周日）。</div>
   </body></html>`;
@@ -616,7 +629,7 @@ async function weeklyReportExcel(report) {
   };
 
   // ---------- 抬头 ----------
-  const titleRow = ws.addRow([`${report.project.name} · 研发周报`]);
+  const titleRow = ws.addRow([`${report.project.name}周报`]);
   mergeRow(titleRow, titleRow.getCell(1).value, { font: { bold: true, size: 16, color: { argb: TITLE_TEXT } }, height: 34 });
 
   const metaRow = ws.addRow([`项目编号：${report.project.code || '—'}    项目负责人：${report.project.owner_name || '—'}    统计周期：${report.period.start} ~ ${report.period.end}    生成时间：${fmtDateTime(report.generatedAt)}`]);
@@ -662,141 +675,150 @@ async function weeklyReportExcel(report) {
     });
   };
 
-  const { requirements: rq, transactions: tx, issues: is, improvements: im, trainings: tr, risks, nextWeek, manual } = report;
-
-  // ---------- 一、项目目标 ----------
-  section('一', '项目目标');
-  if (report.goal) textBlock(report.goal, 'FFF5F8FF');
-  else table(['项目目标'], [], '项目目标尚未填写，可在「项目总览」补充');
-
-  // ---------- 二、一句话进展 ----------
-  section('二', '一句话进展（本周总结）');
-  if (manual && manual.summary) textBlock(manual.summary);
-  else table(['本周总结'], [], '本周总结未填写');
-
-  // ---------- 三、数据图表：紧跟一句话进展，与大盘同口径 ----------
-  section('三', '数据图表', '图表与项目大盘同源，口径为当前项目快照');
-  const charts = report.charts || reportCharts(report);
-  const modHead = ws.addRow(['模块', '总量', '完成率', '细分一', '细分二', '细分三']);
-  modHead.height = 24;
-  modHead.eachCell((c) => headerCellStyle(c));
-  charts.modules.forEach((m, idx) => {
-    const row = ws.addRow([m.label, m.total, `${m.completion}%`,
-      ...m.subs.map(([l, v]) => `${l} ${v}`), ...Array(Math.max(0, 3 - m.subs.length)).fill('')]);
-    row.height = 22;
-    row.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
-  });
-
-  const alertHead = ws.addRow(['告警项', '数量', '告警项', '数量']);
-  alertHead.height = 24;
-  alertHead.eachCell((c) => headerCellStyle(c));
-  const a = charts.alerts;
-  [
-    ['即将到期（' + charts.soonDays + ' 天内）', a.soon, '已超期未闭环', a.overdue],
-    ['高风险未关闭问题', a.highRisk, '当前挂起事项', a.suspended],
-  ].forEach((row, idx) => {
-    const r1 = ws.addRow(row);
-    r1.height = 22;
-    r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
-  });
-
-  const statusHead = ws.addRow(['模块', ...charts.statusChart.categories]);
-  statusHead.height = 24;
-  statusHead.eachCell((c) => headerCellStyle(c));
-  charts.statusChart.series.forEach((st, idx) => {
-    const r1 = ws.addRow([st.name, ...st.values]);
-    r1.height = 22;
-    r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
-  });
-
-  const distHead = ws.addRow(['优先级', '数量', '风险等级', '数量']);
-  distHead.height = 24;
-  distHead.eachCell((c) => headerCellStyle(c));
-  const maxLen = Math.max(charts.priority.length, charts.riskDist.length);
-  for (let i = 0; i < maxLen; i++) {
-    const row = ws.addRow([
-      charts.priority[i]?.name || '', charts.priority[i]?.value ?? '',
-      charts.riskDist[i]?.name || '', charts.riskDist[i]?.value ?? '',
-    ]);
-    row.height = 22;
-    row.eachCell((c) => bodyCellStyle(c, i % 2 === 1));
-  }
-
-  // ---------- 四、关键风险：只保留概述，最多 5 条；明细移到第七章 ----------
-  section('四', '关键风险', `超期 ${risks.overdueTotal} 项 · 高风险问题 ${risks.highRisk} 项 · 挂起 ${is.suspended} 项`);
-  textBlock(report.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。', 'FFFFF3F3');
-  if (!dupRisk(report)) {
-    textBlock(report.manual.risks);
-  }
-  const riskSum = risks.summary || { items: [], total: 0, rest: 0 };
-  if (riskSum.items.length) {
-    table(['风险概述', '责任人', '类型'],
-      riskSum.items.map((x) => [x.title, personName(x.owner), x.level === 'high' ? '高风险未闭环' : `超期 ${x.days} 天`]));
-    if (riskSum.rest) {
-      textBlock(`另有 ${riskSum.rest} 项风险未在上方列出，完整清单见「七、其他详细事项 · 风险明细」。`);
-    }
-  } else {
-    table(['风险概述'], [], '本期无超期事项与未闭环高风险问题');
-  }
-
-  // ---------- 五、事项时间轴：一行一个关键子项目 ----------
-  section('五', '事项时间轴', '按关键子项目分轨，每轨按计划顺序列出节点；标「关键」的节点为里程碑');
-  const tracks = (report.timeline && report.timeline.tracks) || [];
-  if (!tracks.length) {
-    table(['关键子项目', '节点日期', '节点事项', '状态'], [], '尚未维护关键时间节点，可在「项目总览」按子项目添加');
-  } else {
-    tracks.forEach((t) => {
-      const headRow = ws.addRow([`${t.track}　（${t.items.length} 个节点${t.key ? ` · ${t.key} 个关键节点` : ''}${t.delay ? ` · ${t.delay} 项延期` : ''}）`]);
-      mergeRow(headRow, headRow.getCell(1).value, { font: { bold: true, size: 10.5, color: { argb: 'FF1D4ED8' } }, height: 22, fill: 'FFEFF6FF' });
-      table(['节点日期', '节点事项', '状态', '负责人', '备注'],
-        t.items.map((m) => [m.happen_date, `${m.is_key ? '【关键】' : ''}${m.title}`, m.status_label || '', personName(m.owner_name), m.note || '']));
-    });
-  }
-
-  // ---------- 六、下周工作安排 ----------
-  section('六', '下周工作安排');
-  if (manual && manual.next) textBlock(manual.next);
-  table(['模块', '事项', '责任人', '计划时间'], [
-    ...nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
-    ...nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
-    ...nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
-  ], '下周暂无计划内事项');
-
-  // ---------- 七、其他详细事项：风险明细前置 ----------
-  section('七', '其他详细事项', '风险明细在前，其余为需求 / 事务 / 问题 / 回溯改进 / 培训本期明细');
   const subTitle = (text) => {
     const row = ws.addRow([text]);
     mergeRow(row, text, { font: { bold: true, size: 10.5, color: { argb: 'FF334155' } }, height: 22, fill: 'FFF7F9FC' });
   };
-  subTitle(`风险明细：超期事项与未闭环高风险问题，共 ${risks.items.length} 项`);
-  table(['模块', '事项', '责任人', '计划时间'], risks.items.map((i) => [i.module, i.title, personName(i.owner), fmtDate(i.plan_date)]), '本期无超期事项与未闭环高风险问题');
-  subTitle(`需求：新增 ${rq.newList.length} 项，状态变化 ${rq.changedCount} 项，进展 ${rq.progressCount} 条，交付 ${rq.delivered.length} 项，逾期 ${rq.overdue.length} 项`);
-  table(['需求概述', '优先级', '状态', '责任人', '计划交付'], rq.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]));
-  subTitle(`事务：新增 ${tx.newList.length} 项，进展 ${tx.progressCount} 条，关闭 ${tx.closed.length} 项，逾期 ${tx.overdue.length} 项`);
-  table(['事项概述', '优先级', '责任人', '计划完成'], tx.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]));
-  subTitle(`问题：新增现场 ${is.newField} 项 / 实验室 ${is.newLab} 项，关闭 ${is.closed} 项，高风险 ${is.highRisk.length} 项，挂起 ${is.suspended} 项，逾期 ${is.overdue.length} 项`);
-  table(['高风险问题', '责任人', '客户', '计划解决'], is.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]));
-  subTitle(`回溯改进：新增 ${im.newCount} 项，完成 ${im.doneCount} 项，未完成 ${im.unfinished} 项，逾期 ${im.overdue.length} 项`);
-  table(['改进事项', '责任人', '计划完成'], (im.unfinishedList || im.overdue || []).map((i) => [i.title, personName(i.owner_name), fmtDate(i.plan_date)]), '本期无未完成的改进项');
-  const trainRows = new Map();
-  tr.completed.forEach((t) => trainRows.set(`${t.title}|${fmtDate(t.train_time)}`, [t.title, t.trainer_name, fmtDate(t.train_time), '已完成']));
-  tr.planned.forEach((t) => {
-    const key = `${t.title}|${fmtDate(t.train_time)}`;
-    if (!trainRows.has(key)) trainRows.set(key, [t.title, t.trainer_name, fmtDate(t.train_time), t.status || '计划中']);
-  });
-  subTitle(`培训：本期安排 ${tr.planned.length} 场，完成 ${tr.completed.length} 场`);
-  table(['培训主题', '培训人', '培训时间', '状态'], [...trainRows.values()]);
 
-  // ---------- 八、项目人员矩阵：角色只占一列 ----------
-  section('八', '项目人员矩阵', '角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」维护');
-  const matrix = report.memberMatrix || { roles: [], rows: [] };
-  if (!matrix.rows.length) {
-    table(['成员', '工号', '部门', '项目角色'], [], '项目暂无成员');
-  } else {
-    table(['成员', '工号', '部门', '项目角色'],
-      matrix.rows.map((r) => [r.name + (r.is_lead ? '（负责人）' : ''), r.emp_no, r.department || '—', r.role_label || '未分配']));
+  const { requirements: rq, transactions: tx, issues: is, improvements: im, trainings: tr, risks, nextWeek, manual } = report;
+  const charts = report.charts || reportCharts(report);
+  const riskSum = risks.summary || { items: [], total: 0, rest: 0 };
+  // 板块顺序 / 隐藏项由编辑页保存的 layout 决定；编号按可见板块连续生成
+  const layout = normalizeLayout(report.layout, report);
+  let seq = 0;
+  const nextNo = () => CN_NO[seq++] || String(seq);
+
+  const builders = {
+    goal() {
+      section(nextNo(), '项目目标');
+      if (report.goal) textBlock(report.goal, 'FFF5F8FF');
+      else table(['项目目标'], [], '项目目标尚未填写，可在「项目总览」补充');
+    },
+    summary() {
+      section(nextNo(), '一句话进展');
+      if (manual && manual.summary) textBlock(manual.summary);
+      else table(['一句话进展'], [], '本周总结未填写');
+    },
+    timeline() {
+      section(nextNo(), '事项时间轴', '按关键子项目分轨，每轨按计划顺序列出节点；标「关键」的节点为里程碑');
+      const tracks = (report.timeline && report.timeline.tracks) || [];
+      if (!tracks.length) {
+        table(['关键子项目', '节点日期', '节点事项', '状态'], [], '尚未维护关键时间节点，可在「项目总览」按子项目添加');
+        return;
+      }
+      tracks.forEach((t) => {
+        const headRow = ws.addRow([`${t.track}　（${t.items.length} 个节点${t.key ? ` · ${t.key} 个关键节点` : ''}${t.delay ? ` · ${t.delay} 项延期` : ''}）`]);
+        mergeRow(headRow, headRow.getCell(1).value, { font: { bold: true, size: 10.5, color: { argb: 'FF1D4ED8' } }, height: 22, fill: 'FFEFF6FF' });
+        table(['节点日期', '节点事项', '状态', '负责人', '备注'],
+          t.items.map((m) => [m.happen_date, `${m.is_key ? '【关键】' : ''}${m.title}`, m.status_label || '', personName(m.owner_name), m.note || '']));
+      });
+    },
+    charts() {
+      section(nextNo(), '数据图表', '图表与项目大盘同源，口径为当前项目快照');
+      const modHead = ws.addRow(['模块', '总量', '完成率', '细分一', '细分二', '细分三']);
+      modHead.height = 24;
+      modHead.eachCell((c) => headerCellStyle(c));
+      charts.modules.forEach((m, idx) => {
+        const row = ws.addRow([m.label, m.total, `${m.completion}%`,
+          ...m.subs.map(([l, v]) => `${l} ${v}`), ...Array(Math.max(0, 3 - m.subs.length)).fill('')]);
+        row.height = 22;
+        row.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
+      });
+
+      const alertHead = ws.addRow(['告警项', '数量', '告警项', '数量']);
+      alertHead.height = 24;
+      alertHead.eachCell((c) => headerCellStyle(c));
+      const a = charts.alerts;
+      [
+        ['即将到期（' + charts.soonDays + ' 天内）', a.soon, '已超期未闭环', a.overdue],
+        ['高风险未关闭问题', a.highRisk, '当前挂起事项', a.suspended],
+      ].forEach((row, idx) => {
+        const r1 = ws.addRow(row);
+        r1.height = 22;
+        r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
+      });
+
+      const statusHead = ws.addRow(['模块', ...charts.statusChart.categories]);
+      statusHead.height = 24;
+      statusHead.eachCell((c) => headerCellStyle(c));
+      charts.statusChart.series.forEach((st, idx) => {
+        const r1 = ws.addRow([st.name, ...st.values]);
+        r1.height = 22;
+        r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
+      });
+
+      const distHead = ws.addRow(['优先级', '数量', '风险等级', '数量']);
+      distHead.height = 24;
+      distHead.eachCell((c) => headerCellStyle(c));
+      const maxLen = Math.max(charts.priority.length, charts.riskDist.length);
+      for (let i = 0; i < maxLen; i++) {
+        const row = ws.addRow([
+          charts.priority[i]?.name || '', charts.priority[i]?.value ?? '',
+          charts.riskDist[i]?.name || '', charts.riskDist[i]?.value ?? '',
+        ]);
+        row.height = 22;
+        row.eachCell((c) => bodyCellStyle(c, i % 2 === 1));
+      }
+    },
+    risks() {
+      section(nextNo(), '关键风险', `超期 ${risks.overdueTotal} 项 · 高风险问题 ${risks.highRisk} 项 · 挂起 ${is.suspended} 项`);
+      textBlock(report.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。', 'FFFFF3F3');
+      if (!dupRisk(report)) textBlock(report.manual.risks);
+      if (riskSum.items.length) {
+        table(['关键风险', '情况'], riskSum.items.map((x) => [x.title, x.note || '']));
+        if (riskSum.rest) textBlock(`另有 ${riskSum.rest} 项风险未在上方列出，完整清单见「其他详细事项 · 风险明细」。`);
+      } else {
+        table(['关键风险'], [], '本期无需要特别提示的关键风险');
+      }
+    },
+    details() {
+      section(nextNo(), '其他详细事项', '风险明细在前，其余为需求 / 事务 / 问题 / 回溯改进 / 培训本期明细');
+      subTitle(`风险明细：超期事项与未闭环高风险问题，共 ${risks.items.length} 项`);
+      table(['模块', '事项', '责任人', '计划时间'], risks.items.map((i) => [i.module, i.title, personName(i.owner), fmtDate(i.plan_date)]), '本期无超期事项与未闭环高风险问题');
+      subTitle(`需求：新增 ${rq.newList.length} 项，状态变化 ${rq.changedCount} 项，进展 ${rq.progressCount} 条，交付 ${rq.delivered.length} 项，逾期 ${rq.overdue.length} 项`);
+      table(['需求概述', '优先级', '状态', '责任人', '计划交付'], rq.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]));
+      subTitle(`事务：新增 ${tx.newList.length} 项，进展 ${tx.progressCount} 条，关闭 ${tx.closed.length} 项，逾期 ${tx.overdue.length} 项`);
+      table(['事项概述', '优先级', '责任人', '计划完成'], tx.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]));
+      subTitle(`问题：新增现场 ${is.newField} 项 / 实验室 ${is.newLab} 项，关闭 ${is.closed} 项，高风险 ${is.highRisk.length} 项，挂起 ${is.suspended} 项，逾期 ${is.overdue.length} 项`);
+      table(['高风险问题', '责任人', '客户', '计划解决'], is.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]));
+      subTitle(`回溯改进：新增 ${im.newCount} 项，完成 ${im.doneCount} 项，未完成 ${im.unfinished} 项，逾期 ${im.overdue.length} 项`);
+      table(['改进事项', '责任人', '计划完成'], (im.unfinishedList || im.overdue || []).map((i) => [i.title, personName(i.owner_name), fmtDate(i.plan_date)]), '本期无未完成的改进项');
+      const trainRows = new Map();
+      tr.completed.forEach((t) => trainRows.set(`${t.title}|${fmtDate(t.train_time)}`, [t.title, t.trainer_name, fmtDate(t.train_time), '已完成']));
+      tr.planned.forEach((t) => {
+        const key = `${t.title}|${fmtDate(t.train_time)}`;
+        if (!trainRows.has(key)) trainRows.set(key, [t.title, t.trainer_name, fmtDate(t.train_time), t.status || '计划中']);
+      });
+      subTitle(`培训：本期安排 ${tr.planned.length} 场，完成 ${tr.completed.length} 场`);
+      table(['培训主题', '培训人', '培训时间', '状态'], [...trainRows.values()]);
+    },
+    next() {
+      section(nextNo(), '下周工作安排');
+      if (manual && manual.next) textBlock(manual.next);
+      table(['模块', '事项', '责任人', '计划时间'], [
+        ...nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+        ...nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+        ...nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+      ], '下周暂无计划内事项');
+    },
+    matrix() {
+      section(nextNo(), '项目人员矩阵', '角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」维护');
+      const matrix = report.memberMatrix || { roles: [], rows: [] };
+      if (!matrix.rows.length) {
+        table(['成员', '工号', '部门', '项目角色'], [], '项目暂无成员');
+      } else {
+        table(['成员', '工号', '部门', '项目角色'],
+          matrix.rows.map((r) => [r.name + (r.is_lead ? '（负责人）' : ''), r.emp_no, r.department || '—', r.role_label || '未分配']));
+      }
+      ws.getColumn(4).width = 20;
+    },
+  };
+
+  for (const key of layout.order) {
+    if (!builders[key] || layout.hidden.includes(key)) continue;
+    builders[key]();
   }
-  ws.getColumn(4).width = 20;
+
 
   blank();
   const foot = ws.addRow(['本报告由 CANN 项目管理平台自动生成，统计数据来源于平台业务数据库，统计口径为北京时间自然周（周一至周日）。']);

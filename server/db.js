@@ -397,6 +397,8 @@ ensureColumn('project_members', 'role_label', 'role_label TEXT');
 ensureColumn('project_milestones', 'track', 'track TEXT');
 // 关键节点：在大盘维护节点时勾选，时间轴上插一面小红旗
 ensureColumn('project_milestones', 'is_key', 'is_key INTEGER NOT NULL DEFAULT 0');
+// 周报编辑页保存的版式：板块顺序 / 隐藏项 / 各段文字
+ensureColumn('weekly_reports', 'layout_json', "layout_json TEXT NOT NULL DEFAULT ''");
 
 function nowISO() {
   return new Date().toISOString();

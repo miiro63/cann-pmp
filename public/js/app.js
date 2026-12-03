@@ -355,8 +355,10 @@
     if (!App.state.user) return;
     const hash = location.hash.replace(/^#/, '') || '/dashboard';
     const [path, qs] = hash.split('?');
-    const key = (path.replace(/^\//, '') || 'dashboard').split('/')[0];
+    const seg = path.replace(/^\//, '').split('/').filter(Boolean);
+    const key = seg[0] || 'dashboard';
     const params = Object.fromEntries(new URLSearchParams(qs || ''));
+    params._seg = seg;
     App.state.activeNav = key;
 
     const root = document.getElementById('view-root');

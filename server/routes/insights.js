@@ -3,7 +3,7 @@ const express = require('express');
 const { db, nowISO, uid } = require('../db');
 const auth = require('../auth');
 const { projectMiddleware, scopeFilter } = require('../permissions');
-const { dashboard, workloadRows, buildWeeklyReport, DONE_STATUS } = require('../services/stats');
+const { dashboard, workloadRows, buildWeeklyReport, DONE_STATUS, normalizeLayout, applyLayout } = require('../services/stats');
 const { upcomingList, alertInfo } = require('../services/alerts');
 const { sendNotification } = require('../services/notify');
 const plan = require('../services/projectplan');
@@ -92,6 +92,7 @@ router.post('/reports/preview', auth.requireAuth, projectMiddleware, (req, res) 
   const report = buildWeeklyReport(req.project.id, start, end, {
     summary: req.body?.summary || '', risks: req.body?.risks || '', next: req.body?.next || '',
   });
+  if (req.body?.layout) applyLayout(report, req.body.layout);
   res.json({ report });
 });
 
@@ -104,12 +105,29 @@ router.post('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
   if (start > end) return res.status(400).json({ error: '开始日期不能晚于结束日期' });
   const manual = { summary: req.body?.summary || '', risks: req.body?.risks || '', next: req.body?.next || '' };
   const report = buildWeeklyReport(req.project.id, start, end, manual);
+  const layout = normalizeLayout(req.body?.layout, report);
+  applyLayout(report, layout);
   const prev = db.prepare('SELECT MAX(version) v FROM weekly_reports WHERE project_id=?').get(req.project.id).v || 0;
   const id = uid();
-  db.prepare(`INSERT INTO weekly_reports (id,project_id,period_start,period_end,generated_by,generated_by_name,generated_at,version,summary,risks,next_focus,stats_json)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.project.id, start, end, req.user.id, req.user.name, nowISO(), prev + 1, manual.summary, manual.risks, manual.next, JSON.stringify({ ...report, manual }));
+  db.prepare(`INSERT INTO weekly_reports (id,project_id,period_start,period_end,generated_by,generated_by_name,generated_at,version,summary,risks,next_focus,stats_json,layout_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.project.id, start, end, req.user.id, req.user.name, nowISO(), prev + 1,
+    layout.texts.summary, layout.texts.risks, layout.texts.next, JSON.stringify({ ...report, manual }), JSON.stringify(layout));
   auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_generate', project_id: req.project.id, module: 'reports', record_id: id, description: `生成项目周报（${start} ~ ${end}，v${prev + 1}）`, ip: req.ip });
   res.status(201).json({ id, version: prev + 1, report });
+});
+
+// 周报编辑页：保存板块顺序、隐藏项与文字段落
+router.patch('/reports/:id', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.canReport) return res.status(403).json({ error: '没有编辑周报的权限' });
+  const row = db.prepare('SELECT * FROM weekly_reports WHERE id=? AND project_id=?').get(req.params.id, req.project.id);
+  if (!row) return res.status(404).json({ error: '周报不存在' });
+  const stats = JSON.parse(row.stats_json || '{}');
+  stats.manual = { summary: row.summary, risks: row.risks, next: row.next_focus };
+  const layout = normalizeLayout(req.body?.layout, stats);
+  db.prepare('UPDATE weekly_reports SET layout_json=?, summary=?, risks=?, next_focus=? WHERE id=?')
+    .run(JSON.stringify(layout), layout.texts.summary, layout.texts.risks, layout.texts.next, row.id);
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_edit', project_id: req.project.id, module: 'reports', record_id: row.id, description: `编辑周报版式（v${row.version}）`, ip: req.ip });
+  res.json({ layout });
 });
 
 router.get('/reports', auth.requireAuth, projectMiddleware, (req, res) => {
@@ -123,7 +141,10 @@ router.get('/reports/:id', auth.requireAuth, projectMiddleware, (req, res) => {
   if (!req.access.canReport) return res.status(403).json({ error: '没有权限查看周报' });
   const row = db.prepare('SELECT * FROM weekly_reports WHERE id=? AND project_id=?').get(req.params.id, req.project.id);
   if (!row) return res.status(404).json({ error: '周报不存在' });
-  res.json({ report: { ...row, stats: JSON.parse(row.stats_json || '{}') } });
+  let layout = null;
+  try { layout = JSON.parse(row.layout_json || 'null'); } catch { layout = null; }
+  const stats = JSON.parse(row.stats_json || '{}');
+  res.json({ report: { ...row, layout, stats } });
 });
 
 router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (req, res, next) => {
@@ -133,6 +154,10 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (
   if (!row) return res.status(404).json({ error: '周报不存在' });
   const stats = JSON.parse(row.stats_json || '{}');
   stats.manual = { summary: row.summary, risks: row.risks, next: row.next_focus };
+  // 应用编辑页保存的板块顺序 / 隐藏项 / 文字，导出内容与预览保持一致
+  let layout = null;
+  try { layout = JSON.parse(row.layout_json || 'null'); } catch { layout = null; }
+  applyLayout(stats, layout);
   const format = req.query.format === 'xlsx' ? 'xlsx' : 'pdf';
   const filename = `${req.project.name}-周报-${row.period_start}-${row.period_end}`;
   try {

@@ -374,15 +374,84 @@ function reportCharts(report) {
   };
 }
 
-/** 生成周报第三章的「一句话风险」：人工填写优先取首句，否则用统计口径拼一句 */
+/**
+ * 周报板块清单：前端编辑页、PDF、Excel 共用同一份顺序与标题，
+ * 保证「改一次顺序 / 隐藏一个板块」在三处呈现里完全一致。
+ */
+const REPORT_SECTIONS = [
+  { key: 'goal', title: '项目目标' },
+  { key: 'summary', title: '一句话进展' },
+  { key: 'timeline', title: '事项时间轴' },
+  { key: 'charts', title: '数据图表' },
+  { key: 'risks', title: '关键风险' },
+  { key: 'details', title: '其他详细事项' },
+  { key: 'next', title: '下周工作安排' },
+  { key: 'matrix', title: '项目人员矩阵' },
+];
+const REPORT_SECTION_KEYS = REPORT_SECTIONS.map((s) => s.key);
+const REPORT_SECTION_TITLE = Object.fromEntries(REPORT_SECTIONS.map((s) => [s.key, s.title]));
+
+/** 可编辑的文字段落（其余板块为统计结果，只读） */
+const REPORT_TEXT_KEYS = ['goal', 'summary', 'riskLine', 'risks', 'next'];
+
+function defaultLayout(report) {
+  return {
+    order: REPORT_SECTION_KEYS.slice(),
+    hidden: [],
+    texts: {
+      goal: report.goal || '',
+      summary: report.manual?.summary || '',
+      riskLine: report.riskSentence || '',
+      risks: report.manual?.risks || '',
+      next: report.manual?.next || '',
+    },
+  };
+}
+
+/** 兼容旧周报（无 layout_json）与前端脏数据：只接受已知板块，缺失的按默认顺序补回 */
+function normalizeLayout(raw, report) {
+  const base = defaultLayout(report);
+  if (!raw || typeof raw !== 'object') return base;
+  const order = Array.isArray(raw.order) ? raw.order.filter((k) => REPORT_SECTION_KEYS.includes(k)) : [];
+  for (const k of REPORT_SECTION_KEYS) if (!order.includes(k)) order.push(k);
+  const hidden = Array.isArray(raw.hidden) ? raw.hidden.filter((k) => REPORT_SECTION_KEYS.includes(k)) : [];
+  const texts = {};
+  for (const k of REPORT_TEXT_KEYS) {
+    const v = raw.texts && raw.texts[k];
+    texts[k] = typeof v === 'string' ? v.slice(0, 4000) : base.texts[k];
+  }
+  return { order, hidden, texts };
+}
+
+/** 把版式里的文字回写到周报对象，导出与预览都只读 report.manual / report.goal */
+function applyLayout(report, raw) {
+  const layout = normalizeLayout(raw, report);
+  report.layout = layout;
+  report.goal = layout.texts.goal;
+  report.manual = {
+    ...(report.manual || {}),
+    summary: layout.texts.summary,
+    risks: layout.texts.risks,
+    next: layout.texts.next,
+  };
+  // 一句话风险允许单独编辑；留空时按最新的风险说明重新生成
+  report.riskSentence = String(layout.texts.riskLine || '').trim() || riskSentence(report);
+  return report;
+}
+
+/** 生成「一句话风险」：人工填写优先取首句，否则用统计口径拼一句 */
 function riskSentence(report) {
   const manual = String(report.manual?.risks || '').trim();
   if (manual) return manual.split(/[\n。；]/).map((x) => x.trim()).filter(Boolean)[0] || manual;
   const { overdueTotal, highRisk, items } = report.risks;
   const suspended = report.issues?.suspended || 0;
-  if (!overdueTotal && !highRisk && !suspended) return '本期无超期事项与未闭环高风险问题，整体风险可控。';
+  const delayed = (report.timeline?.tracks || [])
+    .flatMap((t) => t.items || [])
+    .filter((m) => m.status === 'delay').length;
+  if (!overdueTotal && !highRisk && !suspended && !delayed) return '本期无超期事项与未闭环高风险问题，整体风险可控。';
   const mods = [...new Set(items.map((i) => i.module))];
   const parts = [];
+  if (delayed) parts.push(`${delayed} 个关键节点延期`);
   if (overdueTotal) parts.push(`${overdueTotal} 项超期事项`);
   if (highRisk) parts.push(`${highRisk} 项未关闭高风险问题`);
   if (suspended) parts.push(`${suspended} 项挂起事项`);
@@ -390,9 +459,10 @@ function riskSentence(report) {
 }
 
 /**
- * 关键风险概述：最多 5 条单行概述，够管理层扫一眼就抓到重点。
- * 排序：未闭环高风险问题优先，其次按超期天数从多到少；同一条事项只出现一次。
- * 完整清单仍保留在 risks.items，周报「其他详细事项」开头会展开明细表。
+ * 关键风险概述：按「是否真的影响交付」挑出关键项，最多 5 条，不凑数。
+ * 排序：时间轴节点延期 / 高风险 > 超期事项（P0/P1 与超期天数加权）> 未闭环高风险问题。
+ * 即先讲「什么在拖进度」，再讲「哪些问题还悬着」；完整清单仍保留在 risks.items，
+ * 周报「其他详细事项」开头会展开明细表。
  */
 function riskSummary(report, limit = 5) {
   const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
@@ -403,26 +473,77 @@ function riskSummary(report, limit = 5) {
   };
   const seen = new Set();
   const rows = [];
-  const push = (item, level) => {
+  const push = (item) => {
     const title = String(item.title || '').trim();
     if (!title || seen.has(title)) return;
     seen.add(title);
-    const owner = String(item.owner_name || item.owner || '').trim();
-    const days = daysOf(item.plan_date);
-    const who = owner ? `${owner}，` : '';
-    rows.push({
-      level,
-      module: item.module || '问题',
-      title,
+    rows.push(item);
+  };
+
+  // 1) 时间轴上的延期 / 高风险节点：直接影响交付节点，排在最前
+  const nodes = [];
+  for (const t of report.timeline?.tracks || []) {
+    for (const m of t.items || []) {
+      if (m.status !== 'delay' && m.status !== 'risk') continue;
+      nodes.push({ ...m, track: t.track });
+    }
+  }
+  nodes.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'delay' ? -1 : 1;
+    if (!!b.is_key !== !!a.is_key) return b.is_key ? 1 : -1;
+    return daysOf(b.happen_date) - daysOf(a.happen_date);
+  });
+  for (const n of nodes) {
+    const days = Math.max(1, daysOf(n.happen_date));
+    const track = n.track ? ` · ${n.track}` : '';
+    push({
+      level: n.status === 'risk' ? 'risk' : 'delay',
+      module: '关键节点',
+      title: n.title,
+      owner: String(n.owner_name || '').trim(),
+      days,
+      note: n.status === 'risk' ? `高风险节点${track}` : `已延期 ${days} 天${track}`,
+      text: n.status === 'risk' ? `节点「${n.title}」存在高风险${track ? `（${n.track}）` : ''}` : `节点「${n.title}」已延期 ${days} 天${track ? `（${n.track}）` : ''}`,
+      rank: 100 + (n.is_key ? 30 : 0) + Math.min(days, 30),
+    });
+  }
+
+  // 2) 未闭环高风险问题
+  for (const i of report.issues?.highRisk || []) {
+    const owner = String(i.owner_name || i.owner || '').trim();
+    const days = daysOf(i.plan_date);
+    push({
+      level: 'high',
+      module: '问题',
+      title: i.title,
       owner,
       days,
-      text: level === 'high' ? `${title}（${who}高风险未闭环）` : `${title}（${who}超期 ${days} 天）`,
+      note: `高风险未闭环${owner ? ` · ${owner}` : ''}`,
+      text: `「${i.title}」高风险未闭环${owner ? `（${owner}）` : ''}`,
+      rank: 45 + Math.min(days, 20),
     });
-  };
-  (report.issues?.highRisk || []).forEach((i) => push({ ...i, module: '问题' }, 'high'));
-  (report.risks?.items || []).forEach((i) => push(i, 'overdue'));
-  rows.sort((a, b) => (a.level === b.level ? b.days - a.days : a.level === 'high' ? -1 : 1));
-  return { items: rows.slice(0, limit), total: rows.length, rest: Math.max(0, rows.length - limit) };
+  }
+
+  // 3) 其他超期事项：P0/P1 与超期越久越靠前
+  for (const i of report.risks?.items || []) {
+    const owner = String(i.owner || '').trim();
+    const days = daysOf(i.plan_date);
+    const urgent = i.priority === 'P0' ? 12 : i.priority === 'P1' ? 7 : 0;
+    push({
+      level: 'overdue',
+      module: i.module || '事项',
+      title: i.title,
+      owner,
+      days,
+      note: `超期 ${days} 天 · ${i.module || '事项'}${owner ? ` · ${owner}` : ''}`,
+      text: `「${i.title}」超期 ${days} 天（${i.module || '事项'}${owner ? ` · ${owner}` : ''}）`,
+      rank: 60 + urgent + Math.min(days, 30),
+    });
+  }
+
+  rows.sort((a, b) => b.rank - a.rank);
+  const shown = rows.slice(0, limit);
+  return { items: shown, total: rows.length, rest: Math.max(0, rows.length - shown.length) };
 }
 
 function inRange(iso, startISO, endISO) {
@@ -547,10 +668,10 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
         + overdueOf('issues', issues).length + overdueOf('improvements', improvements).length,
       highRisk: issues.filter((r) => r.risk === '高' && r.status !== '关闭').length,
       items: [
-        ...overdueOf('requirements', requirements).map((r) => ({ module: '关键需求', title: r.title, owner: r.owner_name, plan_date: r.plan_date })),
-        ...overdueOf('transactions', transactions).map((r) => ({ module: '事务跟踪', title: r.title, owner: r.lab_owner_name || r.site_tracker_name, plan_date: r.plan_date })),
-        ...overdueOf('issues', issues).map((r) => ({ module: '问题', title: r.title, owner: r.owner_name, plan_date: r.plan_date })),
-        ...overdueOf('improvements', improvements).map((r) => ({ module: '回溯改进', title: r.title, owner: r.owner_name, plan_date: r.plan_date })),
+        ...overdueOf('requirements', requirements).map((r) => ({ module: '关键需求', title: r.title, owner: r.owner_name, plan_date: r.plan_date, priority: r.priority })),
+        ...overdueOf('transactions', transactions).map((r) => ({ module: '事务跟踪', title: r.title, owner: r.lab_owner_name || r.site_tracker_name, plan_date: r.plan_date, priority: r.priority })),
+        ...overdueOf('issues', issues).map((r) => ({ module: '问题', title: r.title, owner: r.owner_name, plan_date: r.plan_date, priority: 'P1' })),
+        ...overdueOf('improvements', improvements).map((r) => ({ module: '回溯改进', title: r.title, owner: r.owner_name, plan_date: r.plan_date, priority: 'P2' })),
       ],
     },
     workload: workload.rows.map((r) => ({ name: r.name, weekNew: r.weekNew, weekDone: r.weekDone, unfinished: r.unfinished, overdue: r.overdue })),
@@ -563,7 +684,12 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
   report.riskSentence = riskSentence(report);
   report.risks.summary = riskSummary(report);
   report.charts = reportCharts(report);
+  report.layout = defaultLayout(report);
   return report;
 }
 
-module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix, reportCharts, riskSentence, riskSummary };
+module.exports = {
+  dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix,
+  reportCharts, riskSentence, riskSummary, REPORT_SECTIONS, REPORT_SECTION_KEYS, REPORT_SECTION_TITLE,
+  defaultLayout, normalizeLayout, applyLayout,
+};

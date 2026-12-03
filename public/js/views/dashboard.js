@@ -59,8 +59,7 @@
     const rows = tracks.map((t) => {
       const n = t.items.length;
       const pts = t.items.map((m, i) => {
-        const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
-        return `<div class="tl-pt is-${m.status}${m.is_key ? ' is-key' : ''}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${m.owner_name ? ` · ${m.owner_name}` : ''}${m.note ? `\n${m.note}` : ''}`)}">
+        return `<div class="tl-pt is-${m.status}${m.is_key ? ' is-key' : ''}" title="${esc(`${m.happen_date} ${m.title}${m.owner_name ? ` · ${m.owner_name}` : ''}${m.note ? `\n${m.note}` : ''}`)}">
           <div class="tl-pt-name"><span>${esc(m.title)}</span></div>
           <i class="tl-pt-dot">${m.is_key ? '<i class="tl-flag"></i>' : ''}</i>
           <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
@@ -378,9 +377,9 @@
         <div class="card">
           <div class="card-head"><h3>优先级与风险分布</h3><span class="ch-sub">需求 / 事务优先级 · 问题风险</span></div>
           <div class="card-body">
-            <div style="display:flex;gap:6px;align-items:center">
-              <div id="chart-priority" style="flex:1;height:220px"></div>
-              <div style="width:132px;flex:0 0 auto" id="risk-list"></div>
+            <div style="display:flex;gap:6px;align-items:center;height:268px">
+              <div id="chart-priority" style="flex:1;height:268px"></div>
+              <div style="width:132px;flex:0 0 auto;display:flex;flex-direction:column;justify-content:center" id="risk-list"></div>
             </div>
           </div>
         </div>

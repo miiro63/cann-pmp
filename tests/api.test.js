@@ -532,8 +532,8 @@ test('周报包含目标/时间轴/人员矩阵，且不再呈现人员工作量
   const texts = [];
   ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => texts.push(String(c.value ?? ''))));
   const joined = texts.join('\n');
-  // 新顺序：数据图表紧跟一句话进展；关键风险只留概述，明细落到第七章开头
-  const order = ['项目目标', '一句话进展', '数据图表', '关键风险', '事项时间轴', '下周工作安排', '其他详细事项', '项目人员矩阵'];
+  // 新顺序：时间轴紧跟一句话进展，图表其后；下周安排放在人员矩阵之前
+  const order = ['项目目标', '一句话进展', '事项时间轴', '数据图表', '关键风险', '其他详细事项', '下周工作安排', '项目人员矩阵'];
   let last = -1;
   for (const name of order) {
     const idx = joined.indexOf(name);
@@ -640,7 +640,7 @@ test('关键风险概述最多 5 条，且未闭环高风险优先于超期事�
   }
   for (const it of sum.items) {
     assert.ok(it.text && it.text.length > 0, '每条概述应有可读文案');
-    assert.ok(['high', 'overdue'].includes(it.level));
+    assert.ok(['high', 'overdue', 'delay', 'risk'].includes(it.level));
   }
   await admin.req(`/api/projects/${projectId}/reports/${created.data.id}`, { method: 'DELETE' });
 });
@@ -733,6 +733,61 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   assert.ok(r.risks.summary.total >= r.risks.summary.items.length, '概述总数应覆盖展示条数');
   assert.ok(!text.includes('●'), '矩阵不应再用 ● 打点');
   assert.ok(text.includes('项目角色'), '矩阵应有项目角色列');
+});
+
+test('周报编辑页：可保存板块顺序、隐藏板块与文字，并同步到导出文件', async () => {
+  const created = await admin.req(`/api/projects/${projectId}/reports`, {
+    method: 'POST',
+    body: { start: '2026-11-16', end: '2026-11-22', summary: '编辑前的一句话', risks: '', next: '' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const reportId = created.data.id;
+
+  const detail = await admin.req(`/api/projects/${projectId}/reports/${reportId}`);
+  const r = detail.data.report.stats;
+  assert.ok(r.layout && r.layout.order.length === 8, '周报应带默认板块顺序');
+  assert.equal(r.layout.order[0], 'goal');
+
+  // 把「下周工作安排」提到最前，隐藏图表与矩阵，并改写一句话进展
+  const saved = await admin.req(`/api/projects/${projectId}/reports/${reportId}`, {
+    method: 'PATCH',
+    body: {
+      layout: {
+        order: ['next', 'goal', 'summary', 'timeline', 'risks', 'details', 'charts', 'matrix'],
+        hidden: ['charts', 'matrix'],
+        texts: { summary: '编辑后的一句话进展', risks: '', riskLine: '一句话风险（编辑页改写）', next: '', goal: '' },
+      },
+    },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.deepEqual(saved.data.layout.hidden, ['charts', 'matrix']);
+  assert.equal(saved.data.layout.order[0], 'next');
+
+  const after = await admin.req(`/api/projects/${projectId}/reports/${reportId}`);
+  assert.equal(after.data.report.summary, '编辑后的一句话进展', '文字修改应回写周报主表');
+  assert.equal(after.data.report.layout.order[0], 'next', '顺序持久化');
+
+  const xlsx = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=xlsx`, { raw: true });
+  assert.equal(xlsx.status, 200);
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xlsx.arrayBuffer()));
+  const ws = wb.worksheets[0];
+  const flat = [];
+  ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => flat.push(String(c.value ?? ''))));
+  const text = flat.join('\n');
+  assert.ok(text.indexOf('编辑后的一句话进展') > -1, 'Excel 应输出编辑后的文字');
+  assert.ok(text.indexOf('一句话风险（编辑页改写）') > -1, '一句话风险应可单独编辑');
+  assert.ok(text.indexOf('下周工作安排') < text.indexOf('项目目标'), '板块顺序应按编辑页保存的顺序输出');
+  assert.ok(!text.includes('数据图表'), '隐藏的「数据图表」不应出现在导出文件');
+  assert.ok(!text.includes('项目人员矩阵'), '隐藏的「项目人员矩阵」不应出现在导出文件');
+  assert.ok(text.indexOf('研发周报') === -1, '标题应改为「项目名 周报」');
+
+  const pdf = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=pdf`, { raw: true });
+  assert.equal(pdf.status, 200);
+  assert.match(pdf.headers.get('content-type') || '', /pdf/);
+
+  await admin.req(`/api/projects/${projectId}/reports/${reportId}`, { method: 'DELETE' });
 });
 
 test('清理：自动化测试项目按业务规则归档，不进入活跃项目列表', async () => {

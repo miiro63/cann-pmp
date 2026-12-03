@@ -4,6 +4,21 @@
   const { esc, icon, fmtDateTime, fmtDate } = U;
 
   const CHART_COLORS = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b'];
+  const CN_NO = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+
+  /** 周报板块清单：与服务端 REPORT_SECTIONS 一一对应 */
+  const SECTIONS = [
+    { key: 'goal', title: '项目目标' },
+    { key: 'summary', title: '一句话进展' },
+    { key: 'timeline', title: '事项时间轴' },
+    { key: 'charts', title: '数据图表' },
+    { key: 'risks', title: '关键风险' },
+    { key: 'details', title: '其他详细事项' },
+    { key: 'next', title: '下周工作安排' },
+    { key: 'matrix', title: '项目人员矩阵' },
+  ];
+  const TITLE = Object.fromEntries(SECTIONS.map((s) => [s.key, s.title]));
+  const DEFAULT_ORDER = SECTIONS.map((s) => s.key);
 
   /** 负责人展示兜底：历史快照里可能残留用户 UUID，直接显示不可读，统一置空 */
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,12 +34,34 @@
     if (!manual) return true;
     return norm(manual) === norm(r.riskSentence);
   }
-  // 时间轴节点五态样式由 CSS 的 .tl-pt.is-<status> 统一控制（完成/进行中/计划中/已延期/高风险）
 
-  // 前端预览不引第三方图表库，直接用内联 SVG，保证与 PDF 版式同源
+  function normalizeLayout(raw, r) {
+    const base = {
+      order: DEFAULT_ORDER.slice(),
+      hidden: [],
+      texts: {
+        goal: r.goal || '',
+        summary: (r.manual && r.manual.summary) || '',
+        riskLine: r.riskSentence || '',
+        risks: (r.manual && r.manual.risks) || '',
+        next: (r.manual && r.manual.next) || '',
+      },
+    };
+    if (!raw || typeof raw !== 'object') return base;
+    const order = Array.isArray(raw.order) ? raw.order.filter((k) => DEFAULT_ORDER.includes(k)) : [];
+    for (const k of DEFAULT_ORDER) if (!order.includes(k)) order.push(k);
+    const hidden = Array.isArray(raw.hidden) ? raw.hidden.filter((k) => DEFAULT_ORDER.includes(k)) : [];
+    const texts = {};
+    for (const k of Object.keys(base.texts)) {
+      const v = raw.texts && raw.texts[k];
+      texts[k] = typeof v === 'string' ? v : base.texts[k];
+    }
+    return { order, hidden, texts };
+  }
+
+  // ---------- 内联 SVG（与 PDF 同一套画法） ----------
   function svgDonut(items, size) {
     const total = items.reduce((a, b) => a + (b.value || 0), 0);
-    // 半径按画布自适应：环外径 = r + stroke/2 必须小于 size/2，否则会被 viewBox 裁掉
     const stroke = Math.max(10, Math.round(size * 0.12));
     const r = Math.round(size / 2 - stroke / 2 - 2);
     const cx = size / 2; const cy = size / 2;
@@ -57,7 +94,6 @@
       <span class="rp-lg-pct">${Math.round((i.value / total) * 100)}%</span></div>`).join('')}</div>`;
   }
 
-  /** 堆叠柱：按模块拆分当前状态，与大盘口径一致 */
   function svgStacked(statusChart, width, height) {
     const cats = (statusChart && statusChart.categories) || [];
     const series = (statusChart && statusChart.series) || [];
@@ -93,9 +129,8 @@
     const rows = tracks.map((t) => {
       const n = t.items.length;
       const pts = t.items.map((m, i) => {
-        const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
         const owner = personName(m.owner_name);
-        return `<div class="tl-pt is-${m.status}${m.is_key ? ' is-key' : ''}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${owner ? `（${owner}）` : ''}${m.is_key ? ' · 关键节点' : ''}`)}">
+        return `<div class="tl-pt is-${m.status}${m.is_key ? ' is-key' : ''}" title="${esc(`${m.happen_date} ${m.title}${owner ? `（${owner}）` : ''}${m.is_key ? ' · 关键节点' : ''}`)}">
           <div class="tl-pt-name" title="${esc(m.title)}"><span>${esc(m.title)}</span></div>
           <i class="tl-pt-dot">${m.is_key ? '<i class="tl-flag"></i>' : ''}</i>
           <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
@@ -119,7 +154,6 @@
         <span><i class="lg-flag"></i>关键节点</span></div>`;
   }
 
-  /** 人员矩阵：角色只占一列 */
   function matrixHtml(matrix) {
     if (!matrix || !matrix.rows.length) return '<div class="rp-note">项目暂无成员</div>';
     return `<table class="rp-table rp-matrix"><thead><tr><th>成员</th><th>工号</th><th>部门</th><th>项目角色</th></tr></thead>
@@ -132,7 +166,6 @@
       <div class="rp-tiny">项目角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」中维护，用于明确分工，不作为工作量考核依据。</div>`;
   }
 
-  /** 模块概览卡（与大盘 KPI 卡同口径） */
   function moduleCards(charts) {
     return `<div class="rp-mod-cards">${(charts.modules || []).map((m) => `<div class="rp-mod">
       <div class="rp-mod-top"><span>${esc(m.label)}</span><em>完成率 ${m.completion}%</em></div>
@@ -141,7 +174,6 @@
     </div>`).join('')}</div>`;
   }
 
-  /** 告警卡 */
   function alertCards(charts) {
     const a = charts.alerts || {};
     const list = [
@@ -155,7 +187,6 @@
     </div>`).join('')}</div>`;
   }
 
-  /** 风险等级分布横条 */
   function riskBars(dist) {
     const total = (dist || []).reduce((a, b) => a + b.value, 0) || 1;
     if (!dist || !dist.length) return '<div class="rp-note">暂无问题风险数据</div>';
@@ -167,87 +198,276 @@
     </div>`).join('')}</div>`;
   }
 
-  function previewHtml(r) {
-    const table = (heads, rows) => rows.length
+  // ---------- 板块内容 ----------
+  function tableHtml(heads, rows, emptyTip) {
+    return rows.length
       ? `<table class="rp-table"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-      : '<div class="rp-note">本期无相关记录</div>';
+      : `<div class="rp-note">${esc(emptyTip || '本期无相关记录')}</div>`;
+  }
 
-    const charts = r.charts || {};
+  function riskListHtml(r) {
     const riskSum = (r.risks && r.risks.summary) || { items: [], total: 0, rest: 0 };
-    const milestones = r.milestones || [];
-    const nextMilestones = milestones.filter((m) => m.happen_date >= r.period.start);
-    const nextRows = [
-      ...r.nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
-      ...r.nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
-      ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
-    ];
-    const trainingRows = [...r.trainings.planned, ...r.trainings.completed]
-      .map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), t.status]);
+    const items = riskSum.items.length
+      ? `<ul class="rp-risk-list">${riskSum.items.map((x) => `<li class="${x.level}">${esc(x.title)}<span class="rk-meta">${esc(x.note || '')}</span></li>`).join('')}</ul>`
+      : '';
+    return { riskSum, html: items };
+  }
 
-    return `<div class="report-preview">
-      <div class="flex" style="justify-content:space-between"><div><div class="tiny" style="letter-spacing:2px;color:#1d4ed8;font-weight:600">CANN PROJECT WEEKLY REPORT</div>
-        <div style="font-size:18px;font-weight:650;margin-top:2px">${esc(r.project.name)} · 研发周报</div></div>
-        <div class="tiny muted" style="text-align:right">周期：${esc(r.period.start)} ~ ${esc(r.period.end)}<br>生成：${fmtDateTime(r.generatedAt)}</div></div>
-      <div class="divider"></div>
+  /**
+   * 单个板块内容。editable=true 时，文字段落渲染为 textarea（编辑页用）。
+   */
+  function sectionBody(key, r, opts = {}) {
+    const layout = opts.layout || null;
+    const editable = !!opts.editable;
+    const texts = layout ? layout.texts : {};
+    const charts = r.charts || {};
 
-      <h4>一、项目目标</h4>
-      ${r.goal ? `<div class="rp-goal">${esc(r.goal)}</div>` : '<div class="rp-note">项目目标尚未填写，可在「项目总览」补充</div>'}
+    if (key === 'goal') {
+      if (editable) return `<textarea class="rpe-ta rpe-ta-goal" data-text="goal" rows="3" placeholder="填写项目目标，建议写清「时间 + 交付物 + 衡量指标」">${esc(texts.goal)}</textarea>`;
+      return r.goal ? `<div class="rp-goal">${esc(r.goal)}</div>` : '<div class="rp-note">项目目标尚未填写，可在「项目总览」补充</div>';
+    }
 
-      <h4>二、一句话进展（本周总结）</h4>
-      ${r.manual?.summary ? `<div class="rp-one-line">${esc(r.manual.summary)}</div>` : '<div class="rp-note">本周总结未填写</div>'}
+    if (key === 'summary') {
+      if (editable) return `<textarea class="rpe-ta" data-text="summary" rows="2" placeholder="一句话概括本周整体进展与关键结论">${esc(texts.summary)}</textarea>`;
+      return r.manual?.summary ? `<div class="rp-one-line">${esc(r.manual.summary)}</div>` : '<div class="rp-note">本周总结未填写</div>';
+    }
 
-      <h4>三、数据图表</h4>
-      <div class="rp-chart-title">模块概览</div>
-      ${moduleCards(charts)}
-      ${alertCards(charts)}
-      <div class="rp-charts" style="margin-top:8px">
-        <div class="rp-chart-box" style="flex:1 1 auto;min-width:0">
-          <div class="rp-chart-title">业务状态分布</div>
-          <div class="rp-tiny">按模块拆分当前状态</div>
-          ${svgStacked(charts.statusChart, 330, 150)}
-        </div>
-        <div class="rp-chart-box" style="flex:0 0 200px">
-          <div class="rp-chart-title">优先级与风险分布</div>
-          <div style="text-align:center">${svgDonut(charts.priority || [], 96)}</div>
-          ${svgLegend(charts.priority || [])}
-          <div class="rp-chart-title" style="margin-top:5px">问题风险分布</div>
-          ${riskBars(charts.riskDist)}
-        </div>
-      </div>
+    if (key === 'timeline') return timelineHtml(r.timeline);
 
-      <h4>四、关键风险</h4>
-      <div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
-      ${dupRisk(r) ? '' : `<div class="rp-manual">${esc(r.manual.risks)}</div>`}
-      ${riskSum.items.length ? `<ul class="rp-risk-list">${riskSum.items.map((x) => `<li class="${x.level}">${esc(x.title)}<span class="rk-meta">${esc(x.owner ? `${x.owner} · ` : '')}${x.level === 'high' ? '高风险未闭环' : `超期 ${x.days} 天`}</span></li>`).join('')}</ul>` : ''}
-      <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「七、其他详细事项」风险明细` : ''}</div>
+    if (key === 'charts') {
+      return `<div class="rp-chart-title">模块概览</div>
+        ${moduleCards(charts)}
+        ${alertCards(charts)}
+        <div class="rp-charts">
+          <div class="rp-chart-box rp-cb-main">
+            <div class="rp-chart-title">业务状态分布</div>
+            <div class="rp-tiny">按模块拆分当前状态</div>
+            ${svgStacked(charts.statusChart, 330, 176)}
+          </div>
+          <div class="rp-chart-box rp-cb-side">
+            <div>
+              <div class="rp-chart-title">优先级与风险分布</div>
+              <div style="text-align:center">${svgDonut(charts.priority || [], 92)}</div>
+              ${svgLegend(charts.priority || [])}
+            </div>
+            <div>
+              <div class="rp-chart-title" style="margin-top:4px">问题风险分布</div>
+              ${riskBars(charts.riskDist)}
+            </div>
+          </div>
+        </div>`;
+    }
 
-      <h4>五、事项时间轴</h4>
-      ${timelineHtml(r.timeline)}
+    if (key === 'risks') {
+      const { riskSum, html } = riskListHtml(r);
+      if (editable) {
+        return `<textarea class="rpe-ta rpe-ta-risk" data-text="riskLine" rows="2" placeholder="用一句话概括本期最关键的风险">${esc(texts.riskLine)}</textarea>
+          ${html}
+          <div class="rpe-sub-label">补充风险说明<span>选填，留空则不输出</span></div>
+          <textarea class="rpe-ta" data-text="risks" rows="2" placeholder="如：依赖组件交付延期，可能影响 12 月版本发布">${esc(texts.risks)}</textarea>
+          <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「其他详细事项」风险明细` : ''}</div>`;
+      }
+      return `<div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
+        ${dupRisk(r) ? '' : `<div class="rp-manual">${esc(r.manual.risks)}</div>`}
+        ${html}
+        <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「其他详细事项」风险明细` : ''}</div>`;
+    }
 
-      <h4>六、下周工作安排</h4>
-      ${table(['模块', '事项', '责任人', '计划时间'], nextRows)}
-      ${r.manual?.next ? `<div class="rp-manual">${esc(r.manual.next)}</div>` : ''}
-      ${nextMilestones.length ? `<div class="rp-tiny">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${esc(m.happen_date)} ${esc(m.title)}`).join('　|　')}</div>` : ''}
+    if (key === 'details') {
+      return `<div class="rp-sub-title">风险明细（超期事项与未闭环高风险问题，共 ${r.risks.items.length} 项）</div>
+        ${tableHtml(['模块', '事项', '责任人', '计划时间'], r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]))}
+        <div class="rp-tiny">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</div>
+        ${tableHtml(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
+        <div class="rp-tiny">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</div>
+        ${tableHtml(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]))}
+        <div class="rp-tiny">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</div>
+        ${tableHtml(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]))}
+        <div class="rp-tiny">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</div>
+        <div class="rp-tiny">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</div>
+        ${tableHtml(['培训主题', '培训人', '培训时间', '状态'], [...r.trainings.planned, ...r.trainings.completed].map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), t.status]))}`;
+    }
 
-      <h4>七、其他详细事项</h4>
-      <div class="rp-sub-title">风险明细（超期事项与未闭环高风险问题，共 ${r.risks.items.length} 项）</div>
-      ${table(['模块', '事项', '责任人', '计划时间'], r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]))}
-      <div class="rp-tiny">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</div>
-      ${table(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
-      <div class="rp-tiny">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</div>
-      ${table(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]))}
-      <div class="rp-tiny">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</div>
-      ${table(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]))}
-      <div class="rp-tiny">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</div>
-      <div class="rp-tiny">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</div>
-      ${table(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}
+    if (key === 'next') {
+      const nextRows = [
+        ...r.nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+        ...r.nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+        ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+      ];
+      const milestones = (r.milestones || []).filter((m) => m.happen_date >= r.period.start);
+      return `${editable
+        ? `<textarea class="rpe-ta" data-text="next" rows="2" placeholder="补充下周重点安排（表格为系统按计划时间自动汇总）">${esc(texts.next)}</textarea>`
+        : (r.manual?.next ? `<div class="rp-manual">${esc(r.manual.next)}</div>` : '')}
+        ${tableHtml(['模块', '事项', '责任人', '计划时间'], nextRows, '下周暂无计划内事项')}
+        ${milestones.length ? `<div class="rp-tiny">近期关键节点：${milestones.slice(0, 6).map((m) => `${esc(m.happen_date)} ${esc(m.title)}`).join('　|　')}</div>` : ''}`;
+    }
 
-      <h4>八、项目人员矩阵</h4>
-      ${matrixHtml(r.memberMatrix)}
+    if (key === 'matrix') return matrixHtml(r.memberMatrix);
+    return '';
+  }
+
+  function docHead(r, extra = '') {
+    return `<div class="rp-doc-head">
+      <div class="rp-brand">CANN PROJECT MANAGEMENT PLATFORM</div>
+      <h2>${esc(r.project.name)}周报</h2>
+      <div class="rp-doc-sub">统计周期 ${esc(r.period.start)} 至 ${esc(r.period.end)}（北京时间）</div>
+      <div class="rp-doc-meta"><span>项目编号：${esc(r.project.code || '—')}</span><span>项目负责人：${esc(r.project.owner_name || '—')}</span><span>生成时间：${fmtDateTime(r.generatedAt)}</span>${extra}</div>
     </div>`;
   }
 
-  async function render(root) {
+  function previewHtml(r) {
+    const layout = normalizeLayout(r.layout, r);
+    const visible = layout.order.filter((k) => !layout.hidden.includes(k));
+    return `${docHead(r)}
+      ${visible.map((k, i) => `<h4>${CN_NO[i] || i + 1}、${TITLE[k]}</h4>${sectionBody(k, r)}`).join('')}`;
+  }
+
+  // ---------- 周报编辑页 ----------
+  async function renderEditor(root, id) {
+    const pid = App.state.projectId;
+    root.innerHTML = `<div class="page"><div class="card">${U.skeletonTable(8)}</div></div>`;
+
+    let meta;
+    let r;
+    try {
+      const res = await App.api.get(`/projects/${pid}/reports/${id}`);
+      meta = res.report;
+      r = meta.stats;
+      r.project = r.project || { name: App.state.project?.name || '' };
+    } catch (e) {
+      root.innerHTML = `<div class="page"><div class="card">${U.emptyState('无法打开周报', e.message, '<button class="btn" onclick="location.hash=\'#/reports\'">返回列表</button>', 'log')}</div></div>`;
+      return;
+    }
+
+    let layout = normalizeLayout(meta.layout || r.layout, r);
+
+    root.innerHTML = `<div class="page rpe-page">
+      <div class="rpe-bar">
+        <div class="rpe-bar-main">
+          <div class="crumb"><a href="#/reports">项目周报</a> · <b>编辑</b></div>
+          <div class="rpe-bar-title">${esc(r.project.name)}周报 <span>v${meta.version}</span></div>
+          <div class="rpe-bar-meta">${esc(meta.period_start)} ~ ${esc(meta.period_end)} · 直接修改文字；板块标题右侧可上移 / 下移 / 隐藏；导出的 PDF / Excel 与本页一致</div>
+        </div>
+        <div class="rpe-bar-actions">
+          <button class="btn btn-sm" id="rpe-back">返回列表</button>
+          <button class="btn btn-sm" id="rpe-reset">恢复默认</button>
+          <button class="btn btn-sm" id="rpe-save">保存</button>
+          <button class="btn btn-sm" id="rpe-xlsx">导出 Excel</button>
+          <button class="btn btn-sm btn-primary" id="rpe-pdf">导出 PDF</button>
+        </div>
+      </div>
+      <div class="rpe-doc" id="rpe-doc"></div>
+    </div>`;
+
+    const doc = root.querySelector('#rpe-doc');
+    const canDownload = !!App.state.access?.canReportDownload;
+
+    function renderDoc() {
+      const visible = layout.order.filter((k) => !layout.hidden.includes(k));
+      const hidden = layout.order.filter((k) => layout.hidden.includes(k));
+      doc.innerHTML = `${docHead(r, `<span>版本：v${meta.version}</span>`)}
+        ${visible.map((k, i) => `<section class="rpe-sec" data-key="${k}">
+          <div class="rpe-sec-head">
+            <span class="rpe-no">${CN_NO[i] || i + 1}</span>
+            <span class="rpe-sec-title">${TITLE[k]}</span>
+            <span class="rpe-sec-tools">
+              <button type="button" data-move="up" title="上移" ${i === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" data-move="down" title="下移" ${i === visible.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" data-hide="1" title="隐藏该板块">隐藏</button>
+            </span>
+          </div>
+          <div class="rpe-sec-body">${sectionBody(k, r, { editable: true, layout })}</div>
+        </section>`).join('')}
+        ${hidden.length ? `<div class="rpe-hidden"><b>已隐藏板块</b>${hidden.map((k) => `<button type="button" class="btn btn-sm" data-restore="${k}">${TITLE[k]} · 恢复</button>`).join('')}<span class="tiny muted">恢复后排在末尾，可用 ↑↓ 调整位置</span></div>` : ''}
+        <div class="rpe-foot">共 ${visible.length} 个板块 · 修改仅作用于本份周报，不影响项目数据。</div>`;
+      bindDoc();
+    }
+
+    function bindDoc() {
+      doc.querySelectorAll('.rpe-sec').forEach((sec) => {
+        const key = sec.dataset.key;
+        const up = sec.querySelector('[data-move="up"]');
+        const down = sec.querySelector('[data-move="down"]');
+        const hide = sec.querySelector('[data-hide]');
+        if (up) up.onclick = () => move(key, -1);
+        if (down) down.onclick = () => move(key, 1);
+        if (hide) hide.onclick = () => { layout.hidden.push(key); renderDoc(); };
+      });
+      doc.querySelectorAll('[data-restore]').forEach((btn) => {
+        btn.onclick = () => {
+          const key = btn.dataset.restore;
+          layout.hidden = layout.hidden.filter((k) => k !== key);
+          layout.order = [...layout.order.filter((k) => k !== key), key];
+          renderDoc();
+        };
+      });
+      doc.querySelectorAll('.rpe-ta').forEach((ta) => {
+        const grow = () => { ta.style.height = 'auto'; ta.style.height = `${Math.max(40, ta.scrollHeight)}px`; };
+        grow();
+        ta.oninput = () => { layout.texts[ta.dataset.text] = ta.value; grow(); };
+      });
+    }
+
+    function move(key, dir) {
+      const visible = layout.order.filter((k) => !layout.hidden.includes(k));
+      const i = visible.indexOf(key);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= visible.length) return;
+      [visible[i], visible[j]] = [visible[j], visible[i]];
+      layout.order = [...visible, ...layout.order.filter((k) => layout.hidden.includes(k))];
+      renderDoc();
+    }
+
+    async function saveLayout(silent) {
+      const res = await App.api.patch(`/projects/${pid}/reports/${id}`, {
+        layout: { order: layout.order, hidden: layout.hidden, texts: layout.texts },
+      });
+      layout = normalizeLayout(res.layout, r);
+      if (!silent) U.toast('周报已保存');
+      return true;
+    }
+
+    async function exportAs(format) {
+      if (!canDownload) return U.toast('仅超级管理员、管理员与项目管理员可下载周报文件', 'error');
+      try {
+        await saveLayout(true);
+        U.toast(`正在生成 ${format.toUpperCase()} 文件，请稍候…`);
+        await U.fetchDownload(`/api/projects/${pid}/reports/${id}/download?format=${format}`,
+          `${r.project.name}周报-${r.period.start}.${format}`);
+      } catch (e) {
+        U.toast(e.message, 'error');
+      }
+    }
+
+    root.querySelector('#rpe-back').onclick = () => { location.hash = '#/reports'; };
+    root.querySelector('#rpe-save').onclick = async () => {
+      try { await saveLayout(false); } catch (e) { U.toast(e.message, 'error'); }
+    };
+    root.querySelector('#rpe-pdf').onclick = () => exportAs('pdf');
+    root.querySelector('#rpe-xlsx').onclick = () => exportAs('xlsx');
+    if (!canDownload) {
+      root.querySelector('#rpe-pdf').disabled = true;
+      root.querySelector('#rpe-xlsx').disabled = true;
+      root.querySelector('#rpe-pdf').title = '仅超级管理员、管理员与项目管理员可导出';
+    }
+    root.querySelector('#rpe-reset').onclick = async () => {
+      const ok = await U.confirmDialog({
+        title: '恢复默认版式', message: '将恢复默认板块顺序、显示全部板块，并把文字恢复为周报生成时的内容。',
+        confirmText: '恢复默认', danger: true,
+      });
+      if (!ok) return;
+      layout = normalizeLayout(null, r);
+      renderDoc();
+      U.toast('已恢复默认版式，记得点保存');
+    };
+
+    renderDoc();
+  }
+
+  // ---------- 周报列表 ----------
+  async function render(root, params) {
+    if (params && params._seg && params._seg[1] === 'edit' && params._seg[2]) {
+      return renderEditor(root, params._seg[2]);
+    }
     const pid = App.state.projectId;
     const access = App.state.access || {};
     const canReport = !!access.canReport;
@@ -255,13 +475,13 @@
     root.innerHTML = `<div class="page">
       <div class="page-head">
         <div class="ph-main"><div class="crumb">数据分析 · <b>${esc(App.state.project?.name || '')}</b></div><h1>项目周报</h1>
-          <p>按北京时间自然周统计，自动汇总项目目标、关键风险、事项时间轴、下周安排与人员角色矩阵</p></div>
+          <p>按北京时间自然周统计，自动汇总项目目标、关键时间节点、数据图表、关键风险与人员角色矩阵</p></div>
         <div class="ph-actions">
           ${canReport ? `<button class="btn btn-primary" id="gen-report">${icon('plus')}生成周报</button>` : ''}
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h3>历史周报</h3><span class="ch-sub">支持再次查看与下载 PDF / Excel</span></div>
+        <div class="card-head"><h3>历史周报</h3><span class="ch-sub">点「导出周报」进入编辑页，可调整文字、板块顺序与取舍后导出 PDF / Excel</span></div>
         <div id="report-list">${U.skeletonTable(5)}</div>
       </div>
     </div>`;
@@ -273,31 +493,20 @@
         box.innerHTML = data.reports.length ? data.reports.map((r) => `<div class="report-card">
           <div class="report-ico">${icon('log')}</div>
           <div class="report-main">
-            <div class="report-title">${esc(App.state.project.name)} · 周报 v${r.version}</div>
+            <div class="report-title">${esc(App.state.project.name)}周报 v${r.version}</div>
             <div class="report-meta">${esc(r.period_start)} ~ ${esc(r.period_end)} · 生成人 ${esc(r.generated_by_name || '—')} · ${fmtDateTime(r.generated_at)}</div>
           </div>
           <div class="report-actions">
-            ${canDownload ? `<button class="btn btn-sm" data-pdf="${r.id}">${icon('download')}PDF</button>
-            <button class="btn btn-sm" data-xlsx="${r.id}">${icon('download')}Excel</button>` : ''}
+            ${canReport || canDownload ? `<button class="btn btn-sm btn-primary" data-edit="${r.id}">${icon('edit')}导出周报</button>` : ''}
           </div>
         </div>`).join('') : U.emptyState('暂无历史周报', '点击右上角「生成周报」创建第一期周报', canReport ? '<button class="btn btn-primary btn-sm" id="empty-gen">生成周报</button>' : '', 'log');
         const eg = box.querySelector('#empty-gen');
         if (eg) eg.onclick = () => root.querySelector('#gen-report').click();
-        box.querySelectorAll('[data-pdf]').forEach((b) => { b.onclick = () => download(b.dataset.pdf, 'pdf'); });
-        box.querySelectorAll('[data-xlsx]').forEach((b) => { b.onclick = () => download(b.dataset.xlsx, 'xlsx'); });
+        box.querySelectorAll('[data-edit]').forEach((b) => {
+          b.onclick = () => { location.hash = `#/reports/edit/${b.dataset.edit}`; };
+        });
       } catch (e) {
         box.innerHTML = U.emptyState(canReport ? '暂无历史周报' : '没有查看周报的权限', canReport ? '点击右上角「生成周报」创建第一期周报' : '请联系项目管理员授予「生成周报」权限', '', 'log');
-      }
-    }
-
-    async function download(id, format) {
-      if (!canDownload) return U.toast('仅超级管理员、管理员与项目管理员可下载周报文件', 'error');
-      U.toast(`正在生成 ${format.toUpperCase()} 文件，较大的周期可能需要十几秒…`);
-      const safeName = `${App.state.project?.name || '项目'}-周报-${id.slice(0, 6)}.${format}`;
-      try {
-        await U.fetchDownload(`/api/projects/${pid}/reports/${id}/download?format=${format}`, safeName);
-      } catch (e) {
-        U.toast(e.message, 'error');
       }
     }
 
@@ -305,8 +514,8 @@
     if (genBtn) genBtn.onclick = async () => {
       let def = { start: '', end: '' };
       try { def = await App.api.get(`/projects/${pid}/reports/default-period`); } catch { /* ignore */ }
-      const modal = U.modal({
-        title: '生成项目周报', wide: true, sub: '默认上一个完整自然周（北京时间），支持自定义周期',
+      U.modal({
+        title: '生成项目周报', wide: true, sub: '默认上一个完整自然周（北京时间）；生成后可进入编辑页调整版式再导出',
         body: `<div class="toolbar" style="padding:0 0 12px;border:0">
           <div class="seg" id="period-preset">
             <button data-preset="last" class="active">上一完整自然周</button>
@@ -317,19 +526,20 @@
             <input type="date" class="input" id="r-end" style="width:145px;height:32px" value="${def.end}"></div>
         </div>
         <div id="preview-box" style="margin-bottom:12px"></div>
-        <div class="form-grid">          <div class="field full"><label>一句话进展（本周总结）<span class="hint">选填，置于周报第二章</span></label><textarea class="textarea" id="r-summary" maxlength="1000" placeholder="一句话概括本周整体进展与关键结论"></textarea></div>
+        <div class="form-grid">
+          <div class="field full"><label>一句话进展<span class="hint">选填，默认置于周报第二章</span></label><textarea class="textarea" id="r-summary" maxlength="1000" placeholder="一句话概括本周整体进展与关键结论"></textarea></div>
           <div class="field"><label>关键风险说明</label><textarea class="textarea" id="r-risks" maxlength="800" placeholder="列出当前主要风险与影响"></textarea></div>
           <div class="field"><label>下周工作安排</label><textarea class="textarea" id="r-next" maxlength="800" placeholder="列出下周重点安排"></textarea></div>
         </div>`,
         footer: `<button class="btn" data-x="close">取消</button>
           <button class="btn" data-x="preview">预览统计</button>
-          <button class="btn btn-primary" data-x="save">保存周报</button>
-          ${canDownload ? '<button class="btn btn-primary" data-x="save-pdf">保存并下载 PDF</button>' : ''}`,
+          <button class="btn" data-x="save">仅保存</button>
+          <button class="btn btn-primary" data-x="save-edit">保存并进入编辑</button>`,
         onMount: (node, close) => {
           const start = node.querySelector('#r-start');
           const end = node.querySelector('#r-end');
           const saveBtn = node.querySelector('[data-x="save"]');
-          const pdfBtn = node.querySelector('[data-x="save-pdf"]');
+          const editBtn = node.querySelector('[data-x="save-edit"]');
 
           node.querySelector('[data-x="close"]').onclick = close;
           node.querySelectorAll('#period-preset [data-preset]').forEach((b) => {
@@ -362,28 +572,30 @@
             previewBox.innerHTML = U.skeletonTable(6);
             try {
               const res = await App.api.post(`/projects/${pid}/reports/preview`, p);
-              // 加 report-preview 让内容在框内滚动，避免弹窗被整份周报拉长
               previewBox.className = 'report-preview';
               previewBox.innerHTML = previewHtml(res.report);
-            } catch (e) { previewBox.className = ''; previewBox.innerHTML = `<div class="auth-alert">${esc(e.message)}</div>`; }
+            } catch (e) {
+              previewBox.className = '';
+              previewBox.innerHTML = `<div class="auth-alert">${esc(e.message)}</div>`;
+            }
           };
-          const save = async (download) => {
+          const save = async (enterEditor) => {
             const p = payload();
             if (!p.start || !p.end) return U.toast('请选择统计周期', 'error');
-            saveBtn.disabled = true; if (pdfBtn) pdfBtn.disabled = true;
+            saveBtn.disabled = true; editBtn.disabled = true;
             try {
               const res = await App.api.post(`/projects/${pid}/reports`, p);
               U.toast(`周报 v${res.version} 已保存`);
               close();
               await loadList();
-              if (download) download(res.id, 'pdf');
+              if (enterEditor) location.hash = `#/reports/edit/${res.id}`;
             } catch (e) {
               U.toast(e.message, 'error');
-              saveBtn.disabled = false; if (pdfBtn) pdfBtn.disabled = false;
+              saveBtn.disabled = false; editBtn.disabled = false;
             }
           };
           saveBtn.onclick = () => save(false);
-          if (pdfBtn) pdfBtn.onclick = () => save(true);
+          editBtn.onclick = () => save(true);
         },
       });
     };
