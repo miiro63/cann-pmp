@@ -389,6 +389,42 @@ function riskSentence(report) {
   return `当前存在${parts.join('、')}${mods.length ? `，主要集中在${mods.slice(0, 3).join('、')}` : ''}。`;
 }
 
+/**
+ * 关键风险概述：最多 5 条单行概述，够管理层扫一眼就抓到重点。
+ * 排序：未闭环高风险问题优先，其次按超期天数从多到少；同一条事项只出现一次。
+ * 完整清单仍保留在 risks.items，周报「其他详细事项」开头会展开明细表。
+ */
+function riskSummary(report, limit = 5) {
+  const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const daysOf = (iso) => {
+    const d = String(iso || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return 0;
+    return Math.max(0, Math.round((Date.parse(todayStr) - Date.parse(d)) / 86400000));
+  };
+  const seen = new Set();
+  const rows = [];
+  const push = (item, level) => {
+    const title = String(item.title || '').trim();
+    if (!title || seen.has(title)) return;
+    seen.add(title);
+    const owner = String(item.owner_name || item.owner || '').trim();
+    const days = daysOf(item.plan_date);
+    const who = owner ? `${owner}，` : '';
+    rows.push({
+      level,
+      module: item.module || '问题',
+      title,
+      owner,
+      days,
+      text: level === 'high' ? `${title}（${who}高风险未闭环）` : `${title}（${who}超期 ${days} 天）`,
+    });
+  };
+  (report.issues?.highRisk || []).forEach((i) => push({ ...i, module: '问题' }, 'high'));
+  (report.risks?.items || []).forEach((i) => push(i, 'overdue'));
+  rows.sort((a, b) => (a.level === b.level ? b.days - a.days : a.level === 'high' ? -1 : 1));
+  return { items: rows.slice(0, limit), total: rows.length, rest: Math.max(0, rows.length - limit) };
+}
+
 function inRange(iso, startISO, endISO) {
   return !!iso && iso >= startISO && iso < endISO;
 }
@@ -525,8 +561,9 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
     },
   };
   report.riskSentence = riskSentence(report);
+  report.risks.summary = riskSummary(report);
   report.charts = reportCharts(report);
   return report;
 }
 
-module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix, reportCharts, riskSentence };
+module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix, reportCharts, riskSentence, riskSummary };

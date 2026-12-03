@@ -349,6 +349,7 @@ CREATE TABLE IF NOT EXISTS project_milestones (
   owner_name TEXT,
   owner_emp_no TEXT,
   note TEXT,
+  is_key INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_by TEXT,
   created_at TEXT NOT NULL,
@@ -394,6 +395,8 @@ ensureColumn('projects', 'goal', 'goal TEXT');
 ensureColumn('projects', 'goal_updated_at', 'goal_updated_at TEXT');
 ensureColumn('project_members', 'role_label', 'role_label TEXT');
 ensureColumn('project_milestones', 'track', 'track TEXT');
+// 关键节点：在大盘维护节点时勾选，时间轴上插一面小红旗
+ensureColumn('project_milestones', 'is_key', 'is_key INTEGER NOT NULL DEFAULT 0');
 
 function nowISO() {
   return new Date().toISOString();

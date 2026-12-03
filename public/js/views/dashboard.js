@@ -42,11 +42,14 @@
     return `<div class="goal-text">${esc(goal)}</div>`;
   }
 
-  const MS_TONE = { done: '#0f8f68', delay: '#cf2b2b', planned: '#1d4ed8' };
+  /** 节点状态 → 徽章配色（管理列表用） */
+  const MS_BADGE = { done: 'b-green', doing: 'b-blue', risk: 'b-red', delay: 'b-amber', planned: 'b-gray' };
 
   /**
    * 多行横向箭头时间轴：一行 = 一个关键子项目（轨道），轨道上等距排布节点，
    * 节点上方为事件简述、下方为日期。等距而非真实间隔，保证文字不互相压盖。
+   * 点的样式由 CSS 按 .tl-pt.is-<status> 控制：完成=绿实心、进行中=蓝环带芯、
+   * 高风险=红实心带叹号、延期=橙空心、计划中=灰蓝空心；关键节点另插小红旗。
    */
   function timelineHtml(timeline) {
     const tracks = timeline?.tracks || [];
@@ -57,18 +60,22 @@
       const n = t.items.length;
       const pts = t.items.map((m, i) => {
         const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
-        const tone = MS_TONE[m.status] || '#94a3b8';
-        return `<div class="tl-pt is-${m.status}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${m.owner_name ? ` · ${m.owner_name}` : ''}${m.note ? `\n${m.note}` : ''}`)}">
-          <div class="tl-pt-name">${esc(m.title)}</div>
-          <i class="tl-pt-dot" style="border-color:${tone};background:${m.status === 'done' ? tone : m.status === 'delay' ? '#fde8e8' : '#fff'}"></i>
+        return `<div class="tl-pt is-${m.status}${m.is_key ? ' is-key' : ''}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${m.owner_name ? ` · ${m.owner_name}` : ''}${m.note ? `\n${m.note}` : ''}`)}">
+          <div class="tl-pt-name"><span>${esc(m.title)}</span></div>
+          <i class="tl-pt-dot">${m.is_key ? '<i class="tl-flag"></i>' : ''}</i>
           <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
         </div>`;
       }).join('');
       const wide = n > 6 ? ` style="min-width:${n * 104}px"` : '';
+      const meta = [`${n} 个节点`];
+      if (t.key) meta.push(`${t.key} 关键`);
+      if (t.doing) meta.push(`${t.doing} 进行中`);
+      if (t.risk) meta.push(`<em>${t.risk} 风险</em>`);
+      if (t.delay) meta.push(`<em>${t.delay} 延期</em>`);
       return `<div class="tl-track">
         <div class="tl-track-name" title="${esc(t.track)}">
           <b>${esc(t.track)}</b>
-          <span>${n} 个节点${t.delay ? ` · <em>${t.delay} 延期</em>` : ''}</span>
+          <span>${meta.join(' · ')}</span>
         </div>
         <div class="tl-rail"><div class="tl-rail-inner"${wide}>
           <i class="tl-line"></i><i class="tl-arrow"></i>
@@ -78,9 +85,12 @@
     }).join('');
     return `<div class="tl-tracks">${rows}</div>
       <div class="tl-legend">
-        <span><i style="background:#0f8f68"></i>已完成</span>
-        <span><i style="background:#fff;border:2px solid #1d4ed8"></i>计划中</span>
-        <span><i style="background:#fff;border:2px solid #cf2b2b"></i>已延期</span>
+        <span><i class="lg-dot done"></i>已完成</span>
+        <span><i class="lg-dot doing"></i>进行中</span>
+        <span><i class="lg-dot planned"></i>计划中</span>
+        <span><i class="lg-dot delay"></i>已延期</span>
+        <span><i class="lg-dot risk">!</i>高风险</span>
+        <span><i class="lg-flag"></i>关键节点</span>
         <span class="tiny muted">共 ${timeline.total || 0} 个节点 · ${tracks.length} 个关键子项目</span>
       </div>`;
   }
@@ -153,10 +163,15 @@
           <div class="field full"><label>节点名称<span class="req">*</span></label><input class="input" id="ms-title" maxlength="80" value="${esc(record?.title || '')}" placeholder="如：需求冻结 / 版本转测 / 正式发布"></div>
           <div class="field"><label>节点日期<span class="req">*</span></label><input class="input" type="date" id="ms-date" value="${esc(record?.happen_date || '')}"></div>
           <div class="field"><label>节点状态</label><select class="select" id="ms-status">
-            <option value="planned" ${!record || record.status === 'planned' ? 'selected' : ''}>计划中</option>
-            <option value="done" ${record?.status === 'done' ? 'selected' : ''}>已完成</option>
-            <option value="delay" ${record?.status === 'delay' ? 'selected' : ''}>已延期</option>
+            <option value="planned" ${!record || record.status === 'planned' ? 'selected' : ''}>计划中（空心点）</option>
+            <option value="doing" ${record?.status === 'doing' ? 'selected' : ''}>进行中（蓝环带芯）</option>
+            <option value="done" ${record?.status === 'done' ? 'selected' : ''}>已完成（绿点）</option>
+            <option value="risk" ${record?.status === 'risk' ? 'selected' : ''}>高风险（红色叹号点）</option>
+            <option value="delay" ${record?.status === 'delay' ? 'selected' : ''}>已延期（橙圈）</option>
           </select></div>
+          <div class="field"><label>关键节点<span class="hint">时间轴上插小红旗</span></label>
+            <label class="ms-key-toggle"><input type="checkbox" id="ms-key" ${record?.is_key ? 'checked' : ''}><span>标记为关键节点</span></label>
+          </div>
           <div class="field"><label>负责人</label><input class="input" id="ms-owner" maxlength="32" value="${esc(record?.owner_name || '')}" placeholder="姓名"></div>
           <div class="field"><label>负责人工号</label><input class="input" id="ms-emp" maxlength="32" value="${esc(record?.owner_emp_no || '')}" placeholder="选填"></div>
           <div class="field full"><label>备注</label><textarea class="textarea" id="ms-note" maxlength="300" placeholder="选填，如交付物或验收口径">${esc(record?.note || '')}</textarea></div>
@@ -177,6 +192,7 @@
               title: node.querySelector('#ms-title').value.trim(),
               happen_date: node.querySelector('#ms-date').value,
               status: node.querySelector('#ms-status').value,
+              is_key: node.querySelector('#ms-key').checked ? 1 : 0,
               owner_name: node.querySelector('#ms-owner').value.trim(),
               owner_emp_no: node.querySelector('#ms-emp').value.trim(),
               note: node.querySelector('#ms-note').value.trim(),
@@ -204,8 +220,8 @@
           <tbody>${plan.milestones.map((n) => `<tr>
             <td><span class="badge b-gray plain">${esc(n.track)}</span></td>
             <td><span class="t-mono">${esc(n.happen_date)}</span></td>
-            <td><div class="t-title" style="cursor:default">${esc(n.title)}</div>${n.note ? `<div class="t-sub">${esc(n.note)}</div>` : ''}</td>
-            <td><span class="badge ${n.status === 'done' ? 'b-green' : n.status === 'delay' ? 'b-red' : 'b-blue'} plain">${esc(n.status_label)}</span></td>
+            <td><div class="t-title" style="cursor:default">${n.is_key ? '<i class="ms-key-mark" title="关键节点"></i>' : ''}${esc(n.title)}</div>${n.note ? `<div class="t-sub">${esc(n.note)}</div>` : ''}</td>
+            <td><span class="badge ${MS_BADGE[n.status] || 'b-gray'} plain">${esc(n.status_label)}</span></td>
             <td>${n.owner_name ? personCell(n.owner_name, n.owner_emp_no) : '<span class="t-mute">—</span>'}</td>
             <td style="text-align:right"><button class="btn btn-sm" data-ms-edit="${n.id}">编辑</button></td>
           </tr>`).join('')}</tbody></table></div>` : U.emptyState('暂无时间节点', '点击「添加节点」维护第一个关键时间点', '', 'calendar'),

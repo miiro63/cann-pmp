@@ -13,8 +13,9 @@ const DEFAULT_ROLES = [
   { name: '测试', is_lead: 0 },
 ];
 
-const MILESTONE_STATUS = ['planned', 'done', 'delay'];
-const STATUS_LABEL = { planned: '计划中', done: '已完成', delay: '已延期' };
+// 节点状态：plan 计划中 / doing 进行中 / done 已完成 / risk 高风险 / delay 已延期（日期已过未完成时自动降级）
+const MILESTONE_STATUS = ['planned', 'doing', 'done', 'risk', 'delay'];
+const STATUS_LABEL = { planned: '计划中', doing: '进行中', done: '已完成', risk: '高风险', delay: '已延期' };
 /** 未指定子项目时归入这条默认轨道，保证时间轴永远有唯一主线 */
 const DEFAULT_TRACK = '项目主线';
 
@@ -38,13 +39,15 @@ function listMilestones(projectId) {
     ORDER BY happen_date ASC, sort_order ASC, created_at ASC`).all(projectId);
   const now = today();
   return rows.map((r) => {
-    // 展示态：计划中但日期已过 → 视为延期，避免大盘出现「计划中」的历史节点
+    // 展示态：计划中但日期已过 → 视为延期，避免大盘出现「计划中」的历史节点。
+    // 进行中 / 高风险由维护人显式指定，日期过了也不改写，保留其本意。
     const status = r.status === 'planned' && r.happen_date < now ? 'delay' : r.status;
     return {
       ...r,
       track: r.track || DEFAULT_TRACK,
       status,
       status_label: STATUS_LABEL[status] || status,
+      is_key: r.is_key ? 1 : 0,
       is_past: r.happen_date < now,
     };
   });
@@ -76,7 +79,10 @@ function timelineTracks(projectId) {
       start_date: items[0]?.happen_date || null,
       end_date: items[items.length - 1]?.happen_date || null,
       done: items.filter((i) => i.status === 'done').length,
+      doing: items.filter((i) => i.status === 'doing').length,
+      risk: items.filter((i) => i.status === 'risk').length,
       delay: items.filter((i) => i.status === 'delay').length,
+      key: items.filter((i) => i.is_key).length,
     };
   });
   const all = list.map((i) => i.happen_date).sort();
@@ -102,14 +108,15 @@ function createMilestone(projectId, data, user) {
   if (!happen) return { error: '请选择节点日期' };
   const status = MILESTONE_STATUS.includes(data.status) ? data.status : 'planned';
   const track = String(data.track || '').trim().slice(0, 40) || null;
+  const isKey = data.is_key ? 1 : 0;
   const id = uid();
   const ts = nowISO();
   const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM project_milestones WHERE project_id=?').get(projectId).m;
-  db.prepare(`INSERT INTO project_milestones (id,project_id,track,title,happen_date,status,owner_name,owner_emp_no,note,sort_order,created_by,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  db.prepare(`INSERT INTO project_milestones (id,project_id,track,title,happen_date,status,owner_name,owner_emp_no,note,is_key,sort_order,created_by,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     id, projectId, track, title, happen, status,
     String(data.owner_name || '').trim() || null, String(data.owner_emp_no || '').trim() || null,
-    String(data.note || '').trim().slice(0, 300) || null, maxOrder + 10, user?.id || null, ts, ts
+    String(data.note || '').trim().slice(0, 300) || null, isKey, maxOrder + 10, user?.id || null, ts, ts
   );
   return { milestone: db.prepare('SELECT * FROM project_milestones WHERE id=?').get(id) };
 }
@@ -136,6 +143,10 @@ function updateMilestone(projectId, milestoneId, data) {
   if ('track' in data) {
     sets.push('track = ?');
     params.push(String(data.track || '').trim().slice(0, 40) || null);
+  }
+  if ('is_key' in data) {
+    sets.push('is_key = ?');
+    params.push(data.is_key ? 1 : 0);
   }
   for (const [key, limit] of [['owner_name', 32], ['owner_emp_no', 32], ['note', 300]]) {
     if (key in data) { sets.push(`${key} = ?`); params.push(String(data[key] || '').trim().slice(0, limit) || null); }

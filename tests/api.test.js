@@ -532,7 +532,8 @@ test('周报包含目标/时间轴/人员矩阵，且不再呈现人员工作量
   const texts = [];
   ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => texts.push(String(c.value ?? ''))));
   const joined = texts.join('\n');
-  const order = ['项目目标', '一句话进展', '关键风险', '事项时间轴', '下周工作安排', '数据图表', '其他详细事项', '项目人员矩阵'];
+  // 新顺序：数据图表紧跟一句话进展；关键风险只留概述，明细落到第七章开头
+  const order = ['项目目标', '一句话进展', '数据图表', '关键风险', '事项时间轴', '下周工作安排', '其他详细事项', '项目人员矩阵'];
   let last = -1;
   for (const name of order) {
     const idx = joined.indexOf(name);
@@ -573,6 +574,75 @@ test('关键时间节点按子项目分轨，多条轨道独立返回', async ()
   for (const id of [trackA, trackB, flatId]) {
     await admin.req(`/api/projects/${projectId}/milestones/${id}`, { method: 'DELETE' });
   }
+});
+
+test('时间节点支持进行中/高风险状态与关键节点标记', async () => {
+  let res = await admin.req(`/api/projects/${projectId}/milestones`, {
+    method: 'POST',
+    body: { track: '状态验证', title: '进行中节点', happen_date: '2027-10-10', status: 'doing', is_key: 1 },
+  });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  const doingId = res.data.milestone.id;
+  assert.equal(res.data.milestone.status, 'doing');
+  assert.equal(res.data.milestone.is_key, 1, '关键节点标记应落库');
+
+  res = await admin.req(`/api/projects/${projectId}/milestones`, {
+    method: 'POST', body: { track: '状态验证', title: '高风险节点', happen_date: '2027-10-20', status: 'risk' },
+  });
+  assert.equal(res.status, 201);
+  const riskId = res.data.milestone.id;
+
+  const dash = await admin.req(`/api/projects/${projectId}/dashboard`);
+  const tr = dash.data.plan.timeline.tracks.find((t) => t.track === '状态验证');
+  assert.ok(tr, '应出现新轨道');
+  assert.equal(tr.doing, 1, '轨道应统计进行中节点数');
+  assert.equal(tr.risk, 1, '轨道应统计高风险节点数');
+  assert.equal(tr.key, 1, '轨道应统计关键节点数');
+  const doingNode = tr.items.find((i) => i.id === doingId);
+  assert.equal(doingNode.status_label, '进行中');
+  assert.equal(doingNode.is_key, 1);
+
+  // 计划中且日期已过 → 自动降级为延期；进行中不因日期被改写
+  res = await admin.req(`/api/projects/${projectId}/milestones`, {
+    method: 'POST', body: { track: '状态验证', title: '过期计划节点', happen_date: '2020-01-01', status: 'planned' },
+  });
+  const pastId = res.data.milestone.id;
+  const dash2 = await admin.req(`/api/projects/${projectId}/dashboard`);
+  const past = dash2.data.plan.timeline.tracks.find((t) => t.track === '状态验证')
+    .items.find((i) => i.id === pastId);
+  assert.equal(past.status, 'delay', '过期未完成应展示为延期');
+
+  // 取消关键标记
+  res = await admin.req(`/api/projects/${projectId}/milestones/${doingId}`, { method: 'PATCH', body: { is_key: 0 } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.milestone.is_key, 0);
+
+  for (const id of [doingId, riskId, pastId]) {
+    await admin.req(`/api/projects/${projectId}/milestones/${id}`, { method: 'DELETE' });
+  }
+});
+
+test('关键风险概述最多 5 条，且未闭环高风险优先于超期事项', async () => {
+  const created = await admin.req(`/api/projects/${projectId}/reports`, {
+    method: 'POST',
+    body: { start: '2026-11-16', end: '2026-11-22', summary: '概述排序验证', risks: '', next: '' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const r = created.data.report;
+  const sum = r.risks.summary;
+  assert.ok(sum && Array.isArray(sum.items), '应返回风险概述列表');
+  assert.ok(sum.items.length <= 5, `概述不超过 5 条，实际 ${sum.items.length}`);
+  assert.equal(sum.total, sum.items.length + sum.rest, '总数 = 展示数 + 其余数');
+  // 高风险项必须排在超期项之前
+  const firstOverdue = sum.items.findIndex((x) => x.level === 'overdue');
+  if (firstOverdue > -1) {
+    assert.ok(sum.items.slice(firstOverdue).every((x) => x.level === 'overdue'), '高风险项应整体排在超期项之前');
+  }
+  for (const it of sum.items) {
+    assert.ok(it.text && it.text.length > 0, '每条概述应有可读文案');
+    assert.ok(['high', 'overdue'].includes(it.level));
+  }
+  await admin.req(`/api/projects/${projectId}/reports/${created.data.id}`, { method: 'DELETE' });
 });
 
 test('大盘人员矩阵用单列角色，并附带在办与超期数量', async () => {
@@ -649,7 +719,18 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => flat.push(String(c.value ?? ''))));
   const text = flat.join('\n');
   assert.ok(text.indexOf('依赖组件交付延期') > -1, 'Excel 应包含一句话风险');
-  assert.ok(text.indexOf('依赖组件交付延期') < text.indexOf('模块'), '一句话应在明细表之前');
+  // 一句话落在「四、关键风险」章内；完整明细表移到「七、其他详细事项」开头
+  const iRisk = text.indexOf('关键风险');
+  const iSentence = text.indexOf('依赖组件交付延期');
+  assert.ok(iSentence > iRisk, '一句话应出现在关键风险章内');
+  const iOther = text.indexOf('其他详细事项');
+  const iDetail = text.indexOf('风险明细');
+  assert.ok(iDetail > iOther, '风险明细表应落在第七章「其他详细事项」内');
+  assert.ok(text.indexOf('数据图表') < iRisk, '数据图表应排在关键风险之前');
+  // 概述条数上限 5
+  assert.ok(Array.isArray(r.risks.summary.items), '应返回风险概述列表');
+  assert.ok(r.risks.summary.items.length <= 5, `风险概述不超过 5 条，实际 ${r.risks.summary.items.length}`);
+  assert.ok(r.risks.summary.total >= r.risks.summary.items.length, '概述总数应覆盖展示条数');
   assert.ok(!text.includes('●'), '矩阵不应再用 ● 打点');
   assert.ok(text.includes('项目角色'), '矩阵应有项目角色列');
 });

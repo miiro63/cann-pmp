@@ -19,7 +19,7 @@
     if (!manual) return true;
     return norm(manual) === norm(r.riskSentence);
   }
-  const MS_TONE = { done: '#0d9488', delay: '#cf2b2b', planned: '#1d4ed8' };
+  // 时间轴节点五态样式由 CSS 的 .tl-pt.is-<status> 统一控制（完成/进行中/计划中/已延期/高风险）
 
   // 前端预览不引第三方图表库，直接用内联 SVG，保证与 PDF 版式同源
   function svgDonut(items, size) {
@@ -94,26 +94,29 @@
       const n = t.items.length;
       const pts = t.items.map((m, i) => {
         const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
-        const tone = MS_TONE[m.status] || '#94a3b8';
         const owner = personName(m.owner_name);
-        return `<div class="tl-pt is-${m.status}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${owner ? `（${owner}）` : ''}`)}">
-          <div class="tl-pt-name" title="${esc(m.title)}">${esc(m.title)}</div>
-          <i class="tl-pt-dot" style="border-color:${tone};background:${m.status === 'done' ? tone : m.status === 'delay' ? '#fde8e8' : '#fff'}"></i>
+        return `<div class="tl-pt is-${m.status}${m.is_key ? ' is-key' : ''}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${owner ? `（${owner}）` : ''}${m.is_key ? ' · 关键节点' : ''}`)}">
+          <div class="tl-pt-name" title="${esc(m.title)}"><span>${esc(m.title)}</span></div>
+          <i class="tl-pt-dot">${m.is_key ? '<i class="tl-flag"></i>' : ''}</i>
           <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
         </div>`;
       }).join('');
       const wide = n > 6 ? ` style="min-width:${n * 100}px"` : '';
       return `<div class="tl-track">
-        <div class="tl-track-name"><b>${esc(t.track)}</b><span>${n} 个节点${t.delay ? ` · <em>${t.delay} 延期</em>` : ''}</span></div>
+        <div class="tl-track-name"><b>${esc(t.track)}</b><span>${n} 个节点${t.key ? ` · ${t.key} 关键` : ''}${t.delay ? ` · <em>${t.delay} 延期</em>` : ''}</span></div>
         <div class="tl-rail"><div class="tl-rail-inner"${wide}>
           <i class="tl-line"></i><i class="tl-arrow"></i>${pts}
         </div></div>
       </div>`;
     }).join('');
     return `<div class="tl-tracks">${rows}</div>
-      <div class="tl-legend"><span><i style="background:#0d9488"></i>已完成</span>
-        <span><i style="background:#fff;border:2px solid #1d4ed8"></i>计划中</span>
-        <span><i style="background:#fff;border:2px solid #cf2b2b"></i>已延期</span></div>`;
+      <div class="tl-legend">
+        <span><i class="lg-dot done"></i>已完成</span>
+        <span><i class="lg-dot doing"></i>进行中</span>
+        <span><i class="lg-dot planned"></i>计划中</span>
+        <span><i class="lg-dot delay"></i>已延期</span>
+        <span><i class="lg-dot risk">!</i>高风险</span>
+        <span><i class="lg-flag"></i>关键节点</span></div>`;
   }
 
   /** 人员矩阵：角色只占一列 */
@@ -170,6 +173,7 @@
       : '<div class="rp-note">本期无相关记录</div>';
 
     const charts = r.charts || {};
+    const riskSum = (r.risks && r.risks.summary) || { items: [], total: 0, rest: 0 };
     const milestones = r.milestones || [];
     const nextMilestones = milestones.filter((m) => m.happen_date >= r.period.start);
     const nextRows = [
@@ -192,21 +196,7 @@
       <h4>二、一句话进展（本周总结）</h4>
       ${r.manual?.summary ? `<div class="rp-one-line">${esc(r.manual.summary)}</div>` : '<div class="rp-note">本周总结未填写</div>'}
 
-      <h4>三、关键风险</h4>
-      <div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
-      <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项</div>
-      ${dupRisk(r) ? '' : `<div class="rp-manual">${esc(r.manual.risks)}</div>`}
-      ${table(['模块', '事项', '责任人', '计划时间'], r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]))}
-
-      <h4>四、事项时间轴</h4>
-      ${timelineHtml(r.timeline)}
-
-      <h4>五、下周工作安排</h4>
-      ${table(['模块', '事项', '责任人', '计划时间'], nextRows)}
-      ${r.manual?.next ? `<div class="rp-manual">${esc(r.manual.next)}</div>` : ''}
-      ${nextMilestones.length ? `<div class="rp-tiny">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${esc(m.happen_date)} ${esc(m.title)}`).join('　|　')}</div>` : ''}
-
-      <h4>六、数据图表</h4>
+      <h4>三、数据图表</h4>
       <div class="rp-chart-title">模块概览</div>
       ${moduleCards(charts)}
       ${alertCards(charts)}
@@ -225,7 +215,23 @@
         </div>
       </div>
 
+      <h4>四、关键风险</h4>
+      <div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
+      ${dupRisk(r) ? '' : `<div class="rp-manual">${esc(r.manual.risks)}</div>`}
+      ${riskSum.items.length ? `<ul class="rp-risk-list">${riskSum.items.map((x) => `<li class="${x.level}">${esc(x.title)}<span class="rk-meta">${esc(x.owner ? `${x.owner} · ` : '')}${x.level === 'high' ? '高风险未闭环' : `超期 ${x.days} 天`}</span></li>`).join('')}</ul>` : ''}
+      <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「七、其他详细事项」风险明细` : ''}</div>
+
+      <h4>五、事项时间轴</h4>
+      ${timelineHtml(r.timeline)}
+
+      <h4>六、下周工作安排</h4>
+      ${table(['模块', '事项', '责任人', '计划时间'], nextRows)}
+      ${r.manual?.next ? `<div class="rp-manual">${esc(r.manual.next)}</div>` : ''}
+      ${nextMilestones.length ? `<div class="rp-tiny">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${esc(m.happen_date)} ${esc(m.title)}`).join('　|　')}</div>` : ''}
+
       <h4>七、其他详细事项</h4>
+      <div class="rp-sub-title">风险明细（超期事项与未闭环高风险问题，共 ${r.risks.items.length} 项）</div>
+      ${table(['模块', '事项', '责任人', '计划时间'], r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]))}
       <div class="rp-tiny">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</div>
       ${table(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
       <div class="rp-tiny">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</div>
