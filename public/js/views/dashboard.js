@@ -44,31 +44,64 @@
 
   const MS_TONE = { done: '#0f8f68', delay: '#cf2b2b', planned: '#1d4ed8' };
 
-  function timelineHtml(list) {
-    if (!list || !list.length) {
-      return U.emptyState('尚未维护关键时间节点', '一个项目可添加多个事项节点，按日期沿时间轴展示，并自动写入周报', '', 'calendar');
+  /**
+   * 多行横向箭头时间轴：一行 = 一个关键子项目（轨道），轨道上等距排布节点，
+   * 节点上方为事件简述、下方为日期。等距而非真实间隔，保证文字不互相压盖。
+   */
+  function timelineHtml(timeline) {
+    const tracks = timeline?.tracks || [];
+    if (!tracks.length) {
+      return U.emptyState('尚未维护关键时间节点', '按关键子项目添加节点，每个子项目会独占一行时间轴，并自动写入周报', '', 'calendar');
     }
-    const todayMs = Date.now();
-    const few = list.length <= 3;
-    const nodes = list.map((n) => {
-      const d = new Date(`${n.happen_date}T00:00:00+08:00`).getTime();
-      const days = Math.round((d - todayMs) / 86400000);
-      // 高度按「距今天数」递减，形成有节奏的时间轴而不是一排等高柱子
-      const weight = n.status === 'done' ? 26 : days < 0 ? 18 : Math.max(12, Math.min(44, 44 - Math.abs(days) / 10));
-      const color = MS_TONE[n.status] || '#94a3b8';
-      return `<div class="tl-node is-${n.status}" title="${esc(n.note || '')}">
-        <div class="tl-axis"><i class="tl-bar" style="height:${Math.round(weight)}px;background:${color};opacity:.26"></i>
-          <span class="tl-cap" style="color:${color};background:${color}"></span></div>
-        <div class="tl-name">${esc(n.title)}</div>
-        <div class="tl-date">${esc(n.happen_date)}</div>
-        ${n.owner_name ? `<div class="tl-owner">${esc(n.owner_name)}</div>` : ''}
-        <div class="tl-note"><span style="color:${color}">${esc(n.status_label || '')}</span>${n.note ? ` · ${esc(n.note)}` : ''}</div>
+    const rows = tracks.map((t) => {
+      const n = t.items.length;
+      const pts = t.items.map((m, i) => {
+        const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
+        const tone = MS_TONE[m.status] || '#94a3b8';
+        return `<div class="tl-pt is-${m.status}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${m.owner_name ? ` · ${m.owner_name}` : ''}${m.note ? `\n${m.note}` : ''}`)}">
+          <div class="tl-pt-name">${esc(m.title)}</div>
+          <i class="tl-pt-dot" style="border-color:${tone};background:${m.status === 'done' ? tone : m.status === 'delay' ? '#fde8e8' : '#fff'}"></i>
+          <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
+        </div>`;
+      }).join('');
+      const wide = n > 6 ? ` style="min-width:${n * 104}px"` : '';
+      return `<div class="tl-track">
+        <div class="tl-track-name" title="${esc(t.track)}">
+          <b>${esc(t.track)}</b>
+          <span>${n} 个节点${t.delay ? ` · <em>${t.delay} 延期</em>` : ''}</span>
+        </div>
+        <div class="tl-rail"><div class="tl-rail-inner"${wide}>
+          <i class="tl-line"></i><i class="tl-arrow"></i>
+          ${pts}
+        </div></div>
       </div>`;
     }).join('');
-    return `<div class="timeline-wrap"><div class="timeline-h ${few ? 'few' : ''}">${nodes}</div>
-      <div class="tl-legend"><span><i style="background:#0f8f68"></i>已完成</span>
-        <span><i style="background:#1d4ed8"></i>计划中</span>
-        <span><i style="background:#cf2b2b"></i>已延期</span></div></div>`;
+    return `<div class="tl-tracks">${rows}</div>
+      <div class="tl-legend">
+        <span><i style="background:#0f8f68"></i>已完成</span>
+        <span><i style="background:#fff;border:2px solid #1d4ed8"></i>计划中</span>
+        <span><i style="background:#fff;border:2px solid #cf2b2b"></i>已延期</span>
+        <span class="tiny muted">共 ${timeline.total || 0} 个节点 · ${tracks.length} 个关键子项目</span>
+      </div>`;
+  }
+
+  /** 项目人员矩阵：角色只占一列，角色可就地编辑（三类管理角色） */
+  function matrixHtml(matrix, canEdit) {
+    if (!matrix || !matrix.rows.length) return U.emptyState('项目暂无成员', '在「项目设置 · 成员与权限」中添加成员并分配项目角色', '', 'users');
+    return `<div class="mx-wrap"><table class="mx-table">
+      <thead><tr><th>成员</th><th>工号</th><th>部门</th><th>项目角色</th><th class="mx-num">在办</th><th class="mx-num">超期</th></tr></thead>
+      <tbody>${matrix.rows.map((r) => `<tr>
+        <td class="mx-name"><b>${esc(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}</td>
+        <td class="t-mono">${esc(r.emp_no)}</td>
+        <td>${esc(r.department || '—')}</td>
+        <td>${canEdit
+          ? `<button class="mx-role-btn${r.role_label ? '' : ' is-empty'}" data-role-set="${r.member_id}" data-name="${esc(r.name)}" data-role="${esc(r.role_label || '')}">${esc(r.role_label || '未分配')}${icon('edit')}</button>`
+          : (r.role_label ? esc(r.role_label) : '<span class="t-mute">未分配</span>')}</td>
+        <td class="mx-num">${r.unfinished}</td>
+        <td class="mx-num ${r.overdue ? 'warn' : ''}">${r.overdue}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>
+    <div class="tiny muted mt8">「在办」为当前未闭环记录数（需求 / 事务 / 问题 / 回溯改进），仅用于协作分工参考，不作为考核依据。${canEdit ? ' 点击角色可直接调整。' : ''}</div>`;
   }
 
   function bindPlanActions(root, pid, plan, canEditPlan) {
@@ -106,10 +139,17 @@
 
     const milestoneForm = (record) => {
       const isEdit = !!record;
+      const trackOptions = [...new Set([
+        ...(plan.timeline?.tracks || []).map((t) => t.track),
+        '项目主线',
+      ])];
       U.modal({
         title: isEdit ? '编辑关键时间节点' : '添加关键时间节点',
-        sub: '一个项目可维护多个节点，按日期沿时间轴展示',
+        sub: '同一「关键子项目」的节点会画在同一行时间轴上',
         body: `<div class="form-grid">
+          <div class="field full"><label>关键子项目<span class="hint">同一子项目占一行时间轴</span></label>
+            <input class="input" id="ms-track" list="ms-track-list" maxlength="40" value="${esc(record?.track || '')}" placeholder="如：通信库优化 / 算子融合 / 版本发布">
+            <datalist id="ms-track-list">${trackOptions.map((t) => `<option value="${esc(t)}"></option>`).join('')}</datalist></div>
           <div class="field full"><label>节点名称<span class="req">*</span></label><input class="input" id="ms-title" maxlength="80" value="${esc(record?.title || '')}" placeholder="如：需求冻结 / 版本转测 / 正式发布"></div>
           <div class="field"><label>节点日期<span class="req">*</span></label><input class="input" type="date" id="ms-date" value="${esc(record?.happen_date || '')}"></div>
           <div class="field"><label>节点状态</label><select class="select" id="ms-status">
@@ -133,6 +173,7 @@
           };
           node.querySelector('[data-x="ok"]').onclick = async () => {
             const payload = {
+              track: node.querySelector('#ms-track').value.trim(),
               title: node.querySelector('#ms-title').value.trim(),
               happen_date: node.querySelector('#ms-date').value,
               status: node.querySelector('#ms-status').value,
@@ -159,8 +200,9 @@
       U.modal({
         title: '管理关键时间节点', sub: `共 ${plan.milestones.length} 个节点，点击行可编辑`, wide: true,
         body: plan.milestones.length ? `<div class="table-wrap"><table class="data">
-          <thead><tr><th>日期</th><th>节点事项</th><th>状态</th><th>负责人</th><th style="text-align:right">操作</th></tr></thead>
+          <thead><tr><th>关键子项目</th><th>日期</th><th>节点事项</th><th>状态</th><th>负责人</th><th style="text-align:right">操作</th></tr></thead>
           <tbody>${plan.milestones.map((n) => `<tr>
+            <td><span class="badge b-gray plain">${esc(n.track)}</span></td>
             <td><span class="t-mono">${esc(n.happen_date)}</span></td>
             <td><div class="t-title" style="cursor:default">${esc(n.title)}</div>${n.note ? `<div class="t-sub">${esc(n.note)}</div>` : ''}</td>
             <td><span class="badge ${n.status === 'done' ? 'b-green' : n.status === 'delay' ? 'b-red' : 'b-blue'} plain">${esc(n.status_label)}</span></td>
@@ -177,6 +219,37 @@
         },
       });
     };
+
+    // 人员矩阵：就地调整成员的项目角色（服务端再次校验权限与角色归属）
+    const openRolePicker = (btn) => {
+      const memberId = btn.dataset.roleSet;
+      const who = btn.dataset.name;
+      const current = btn.dataset.role;
+      const roles = plan.roles || [];
+      if (!roles.length) {
+        U.toast('本项目还没有配置角色，请先到「项目设置 · 成员与权限」添加', 'error');
+        return;
+      }
+      U.modal({
+        title: `调整「${who}」的项目角色`, sub: '用于明确分工，会同步到周报的人员矩阵',
+        body: `<div class="role-picker">
+          <label class="rp-item"><input type="radio" name="rp-role" value="" ${!current ? 'checked' : ''}><span>未分配</span></label>
+          ${roles.map((r) => `<label class="rp-item"><input type="radio" name="rp-role" value="${esc(r.name)}" ${current === r.name ? 'checked' : ''}><span>${esc(r.name)}</span></label>`).join('')}
+        </div>`,
+        footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">保存</button>',
+        onMount: (node, close) => {
+          node.querySelector('[data-x="close"]').onclick = close;
+          node.querySelector('[data-x="ok"]').onclick = async () => {
+            const picked = node.querySelector('input[name="rp-role"]:checked');
+            try {
+              await App.api.patch(`/projects/${pid}/members/${memberId}`, { role_label: picked ? picked.value : '' });
+              U.toast('项目角色已更新'); close(); refresh();
+            } catch (e) { U.toast(e.message, 'error'); }
+          };
+        },
+      });
+    };
+    body.querySelectorAll('[data-role-set]').forEach((b) => { b.onclick = () => openRolePicker(b); });
   }
 
   async function render(root) {
@@ -242,12 +315,12 @@
       </div>
 
       <div class="card mt12" id="timeline-card">
-        <div class="card-head"><h3>关键时间节点</h3><span class="ch-sub">项目事项时间轴 · 共 ${projPlan.milestones.length} 个节点</span>
+        <div class="card-head"><h3>关键时间节点</h3><span class="ch-sub">按关键子项目分轨 · 共 ${projPlan.timeline?.total || 0} 个节点 / ${projPlan.timeline?.tracks?.length || 0} 条轨道</span>
           <div class="ch-actions">
             ${canEditPlan ? `<button class="btn btn-sm" id="ms-add">${icon('plus')}添加节点</button>` : ''}
             ${canEditPlan ? `<button class="btn btn-sm btn-ghost" id="ms-manage">管理节点</button>` : ''}
           </div></div>
-        <div class="card-body" id="timeline-body">${timelineHtml(projPlan.milestones)}</div>
+        <div class="card-body" id="timeline-body">${timelineHtml(projPlan.timeline)}</div>
       </div>
 
       <div class="kpi-grid mt12">
@@ -307,6 +380,12 @@
             <div class="ch-actions"><a class="tiny" href="#/workload">查看全部</a></div></div>
           <div class="card-body"><div id="chart-workload" class="chart"></div></div>
         </div>
+      </div>
+
+      <div class="card mt12" id="matrix-card">
+        <div class="card-head"><h3>项目人员矩阵</h3><span class="ch-sub">成员分工与当前在办负载</span>
+          <div class="ch-actions"><a class="tiny" href="#/settings">管理成员与角色</a></div></div>
+        <div class="card-body">${matrixHtml(data.memberMatrix, !!data.canEditRole)}</div>
       </div>
 
       <div class="grid-2 mt12">

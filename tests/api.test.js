@@ -408,6 +408,11 @@ test('关键时间节点支持多节点增删改与展示态降级', async () =>
   assert.equal(dash.data.plan.milestones.length, 2, '大盘应带出时间轴节点');
   assert.equal(dash.data.canEditTimeline, true);
 
+  // 大盘同时给出按关键子项目分组的多行时间轴
+  assert.ok(dash.data.plan.timeline && Array.isArray(dash.data.plan.timeline.tracks), '大盘应带出分组时间轴');
+  assert.ok(dash.data.plan.timeline.tracks.length >= 1);
+  assert.equal(dash.data.plan.timeline.total, 2);
+
   res = await admin.req(`/api/projects/${projectId}/milestones/${second}`, { method: 'DELETE' });
   assert.equal(res.status, 200);
   const left = await admin.req(`/api/projects/${projectId}/milestones`);
@@ -530,4 +535,113 @@ test('周报包含目标/时间轴/人员矩阵，且不再呈现人员工作量
     last = idx;
   }
   assert.ok(!/人员工作量/.test(joined), '周报不应再呈现人员工作量');
+});
+
+
+test('关键时间节点按子项目分轨，多条轨道独立返回', async () => {
+  const create = (track, title, date) => admin.req(`/api/projects/${projectId}/milestones`, {
+    method: 'POST', body: { track, title, happen_date: date, status: 'planned' },
+  });
+  let res = await create('通信库优化', '性能达标', '2027-07-10');
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  assert.equal(res.data.milestone.track, '通信库优化');
+  const trackA = res.data.milestone.id;
+  res = await create('算子融合', '首批算子上线', '2027-08-15');
+  assert.equal(res.status, 201);
+  const trackB = res.data.milestone.id;
+
+  const dash = await admin.req(`/api/projects/${projectId}/dashboard`);
+  const names = dash.data.plan.timeline.tracks.map((t) => t.track);
+  assert.ok(names.includes('通信库优化') && names.includes('算子融合'), JSON.stringify(names));
+  const g = dash.data.plan.timeline.tracks.find((t) => t.track === '通信库优化');
+  assert.equal(g.items[0].title, '性能达标');
+  assert.ok(g.start_date && g.end_date);
+
+  // 未指定子项目的节点归入默认轨道
+  res = await admin.req(`/api/projects/${projectId}/milestones`, { method: 'POST', body: { title: '无轨节点', happen_date: '2027-09-01' } });
+  assert.equal(res.status, 201);
+  const flatId = res.data.milestone.id;
+  const dash2 = await admin.req(`/api/projects/${projectId}/dashboard`);
+  const def = dash2.data.plan.timeline.tracks.find((t) => t.track === '项目主线');
+  assert.ok(def && def.items.some((i) => i.title === '无轨节点'), '未填子项目应归入项目主线');
+
+  for (const id of [trackA, trackB, flatId]) {
+    await admin.req(`/api/projects/${projectId}/milestones/${id}`, { method: 'DELETE' });
+  }
+});
+
+test('大盘人员矩阵用单列角色，并附带在办与超期数量', async () => {
+  const dash = await admin.req(`/api/projects/${projectId}/dashboard`);
+  assert.equal(dash.data.canEditRole, true);
+  const mx = dash.data.memberMatrix;
+  assert.ok(mx && Array.isArray(mx.rows) && mx.rows.length >= 1, '大盘应包含人员矩阵');
+  for (const row of mx.rows) {
+    assert.ok('role_label' in row, '每行应带单个 role_label 字段');
+    assert.ok('unfinished' in row && 'overdue' in row, '大盘矩阵应带在办/超期数量');
+    assert.ok(row.member_id, '应带成员关系 id 以便就地改角色');
+  }
+  // 项目管理员可以直接改成员角色
+  const pa = new Client();
+  await pa.login('sunqian', 'Cann@2024');
+  const own = await pa.req('/api/projects');
+  const ownId = own.data.projects[0].id;
+  const ownDash = await pa.req(`/api/projects/${ownId}/dashboard`);
+  const target = ownDash.data.memberMatrix.rows.find((r) => r.emp_no !== 'C0105');
+  if (target) {
+    const res = await pa.req(`/api/projects/${ownId}/members/${target.member_id}`, { method: 'PATCH', body: { role_label: '开发' } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    const after = await pa.req(`/api/projects/${ownId}/dashboard`);
+    assert.equal(after.data.memberMatrix.rows.find((r) => r.member_id === target.member_id).role_label, '开发');
+  }
+});
+
+test('周报关键风险用一句话前置，图表与大盘同源，矩阵只保留角色列', async () => {
+  const created = await admin.req(`/api/projects/${projectId}/reports`, {
+    method: 'POST',
+    body: {
+      start: '2026-11-16', end: '2026-11-22',
+      summary: '一句话进展：本周完成接口联调',
+      risks: '依赖组件交付延期。第二句补充说明。',
+      next: '下周完成灰度验证',
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const reportId = created.data.id;
+
+  const detail = await admin.req(`/api/projects/${projectId}/reports/${reportId}`);
+  const r = detail.data.report.stats;
+
+  // 一句话取人工填写的第一句
+  assert.equal(r.riskSentence, '依赖组件交付延期', JSON.stringify(r.riskSentence));
+
+  // 图表与大盘同源
+  assert.ok(r.charts && Array.isArray(r.charts.modules) && r.charts.modules.length === 4, '应带 4 张模块卡');
+  const m = r.charts.modules.find((x) => x.key === 'requirements');
+  assert.ok('total' in m && 'completion' in m && Array.isArray(m.subs), '模块卡应含总量/完成率/细分');
+  assert.ok(r.charts.statusChart && r.charts.statusChart.categories.length === 5, '状态分布应覆盖 5 个模块');
+  assert.ok(r.charts.alerts && 'soon' in r.charts.alerts);
+  assert.ok(Array.isArray(r.charts.priority) && Array.isArray(r.charts.riskDist));
+
+  // 时间轴按轨道分组
+  assert.ok(Array.isArray(r.timeline.tracks), '周报应带分组时间轴');
+
+  // 矩阵只有一列角色
+  const mx = r.memberMatrix;
+  assert.ok(mx.rows.every((row) => typeof row.role_label === 'string'), '矩阵每行只带单个角色');
+  assert.ok(mx.roles.every((x) => typeof x === 'string'), 'roles 是可选项清单而非列集合');
+
+  // Excel：一句话在风险表之前，且不再有「●」角色打点
+  const xlsx = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=xlsx`, { raw: true });
+  assert.equal(xlsx.status, 200);
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xlsx.arrayBuffer()));
+  const ws = wb.worksheets[0];
+  const flat = [];
+  ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => flat.push(String(c.value ?? ''))));
+  const text = flat.join('\n');
+  assert.ok(text.indexOf('依赖组件交付延期') > -1, 'Excel 应包含一句话风险');
+  assert.ok(text.indexOf('依赖组件交付延期') < text.indexOf('模块'), '一句话应在明细表之前');
+  assert.ok(!text.includes('●'), '矩阵不应再用 ● 打点');
+  assert.ok(text.includes('项目角色'), '矩阵应有项目角色列');
 });

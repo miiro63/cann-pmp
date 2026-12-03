@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE TABLE IF NOT EXISTS project_milestones (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  track TEXT,
   title TEXT NOT NULL,
   happen_date TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'planned',
@@ -392,6 +393,7 @@ function ensureColumn(table, column, ddl) {
 ensureColumn('projects', 'goal', 'goal TEXT');
 ensureColumn('projects', 'goal_updated_at', 'goal_updated_at TEXT');
 ensureColumn('project_members', 'role_label', 'role_label TEXT');
+ensureColumn('project_milestones', 'track', 'track TEXT');
 
 function nowISO() {
   return new Date().toISOString();

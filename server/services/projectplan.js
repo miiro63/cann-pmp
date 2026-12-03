@@ -15,6 +15,8 @@ const DEFAULT_ROLES = [
 
 const MILESTONE_STATUS = ['planned', 'done', 'delay'];
 const STATUS_LABEL = { planned: '计划中', done: '已完成', delay: '已延期' };
+/** 未指定子项目时归入这条默认轨道，保证时间轴永远有唯一主线 */
+const DEFAULT_TRACK = '项目主线';
 
 function today() {
   return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
@@ -38,8 +40,52 @@ function listMilestones(projectId) {
   return rows.map((r) => {
     // 展示态：计划中但日期已过 → 视为延期，避免大盘出现「计划中」的历史节点
     const status = r.status === 'planned' && r.happen_date < now ? 'delay' : r.status;
-    return { ...r, status, status_label: STATUS_LABEL[status] || status, is_past: r.happen_date < now };
+    return {
+      ...r,
+      track: r.track || DEFAULT_TRACK,
+      status,
+      status_label: STATUS_LABEL[status] || status,
+      is_past: r.happen_date < now,
+    };
   });
+}
+
+/**
+ * 按「关键子项目（轨道）」把节点分组，供大盘与周报画多行横向时间轴。
+ * 每组附带该轨自身的起止日期，用于计算点的横向比例位置。
+ */
+function timelineTracks(projectId) {
+  const list = listMilestones(projectId);
+  const order = [];
+  const map = new Map();
+  for (const item of list) {
+    const key = item.track;
+    if (!map.has(key)) {
+      map.set(key, { track: key, items: [] });
+      order.push(key);
+    }
+    map.get(key).items.push(item);
+  }
+  const tracks = order.map((key) => {
+    const items = map.get(key).items
+      .slice()
+      .sort((a, b) => String(a.happen_date).localeCompare(String(b.happen_date)) || a.sort_order - b.sort_order);
+    return {
+      track: key,
+      items,
+      start_date: items[0]?.happen_date || null,
+      end_date: items[items.length - 1]?.happen_date || null,
+      done: items.filter((i) => i.status === 'done').length,
+      delay: items.filter((i) => i.status === 'delay').length,
+    };
+  });
+  const all = list.map((i) => i.happen_date).sort();
+  return {
+    tracks,
+    total: list.length,
+    start_date: all[0] || null,
+    end_date: all[all.length - 1] || null,
+  };
 }
 
 function normalizeDate(value) {
@@ -55,12 +101,13 @@ function createMilestone(projectId, data, user) {
   const happen = normalizeDate(data.happen_date);
   if (!happen) return { error: '请选择节点日期' };
   const status = MILESTONE_STATUS.includes(data.status) ? data.status : 'planned';
+  const track = String(data.track || '').trim().slice(0, 40) || null;
   const id = uid();
   const ts = nowISO();
   const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM project_milestones WHERE project_id=?').get(projectId).m;
-  db.prepare(`INSERT INTO project_milestones (id,project_id,title,happen_date,status,owner_name,owner_emp_no,note,sort_order,created_by,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-    id, projectId, title, happen, status,
+  db.prepare(`INSERT INTO project_milestones (id,project_id,track,title,happen_date,status,owner_name,owner_emp_no,note,sort_order,created_by,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    id, projectId, track, title, happen, status,
     String(data.owner_name || '').trim() || null, String(data.owner_emp_no || '').trim() || null,
     String(data.note || '').trim().slice(0, 300) || null, maxOrder + 10, user?.id || null, ts, ts
   );
@@ -85,6 +132,10 @@ function updateMilestone(projectId, milestoneId, data) {
   if ('status' in data) {
     const status = MILESTONE_STATUS.includes(data.status) ? data.status : 'planned';
     sets.push('status = ?'); params.push(status);
+  }
+  if ('track' in data) {
+    sets.push('track = ?');
+    params.push(String(data.track || '').trim().slice(0, 40) || null);
   }
   for (const [key, limit] of [['owner_name', 32], ['owner_emp_no', 32], ['note', 300]]) {
     if (key in data) { sets.push(`${key} = ?`); params.push(String(data[key] || '').trim().slice(0, limit) || null); }
@@ -153,11 +204,12 @@ function projectPlan(projectId) {
     end_date: project?.end_date || null,
     roles: listRoles(projectId),
     milestones: listMilestones(projectId),
+    timeline: timelineTracks(projectId),
   };
 }
 
 module.exports = {
-  STATUS_LABEL, MILESTONE_STATUS, DEFAULT_ROLES,
-  getGoal, setGoal, listMilestones, createMilestone, updateMilestone, deleteMilestone,
+  STATUS_LABEL, MILESTONE_STATUS, DEFAULT_ROLES, DEFAULT_TRACK,
+  getGoal, setGoal, listMilestones, timelineTracks, createMilestone, updateMilestone, deleteMilestone,
   listRoles, ensureRoles, replaceRoles, projectPlan, today,
 };

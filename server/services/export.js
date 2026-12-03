@@ -176,6 +176,14 @@ function escapeHtml(s) {
 // ---------- 周报内联图表（纯 SVG，避免引入图表服务的额外依赖） ----------
 const CHART_COLORS = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b'];
 
+/** 人工风险说明与「一句话」是否重复（去掉空白与标点后比较） */
+function dupRisk(report) {
+  const norm = (v) => String(v || '').replace(/[\s。；;，,、.!！？?]/g, '');
+  const manual = report.manual && report.manual.risks;
+  if (!manual) return true;
+  return norm(manual) === norm(report.riskSentence);
+}
+
 function svgDonut(items, size = 150) {
   const total = items.reduce((a, b) => a + (b.value || 0), 0);
   const r = 56; const cx = size / 2; const cy = size / 2;
@@ -204,57 +212,151 @@ function svgLegend(items) {
     <span class="lg-pct">${Math.round((i.value / total) * 100)}%</span></div>`).join('')}</div>`;
 }
 
-function svgBars(items, { height = 130, width = 300, unit = '项' } = {}) {
-  const max = Math.max(1, ...items.map((i) => i.value || 0));
-  const bw = Math.min(46, (width - 20) / Math.max(1, items.length) - 12);
-  const bars = items.map((item, idx) => {
-    const h = Math.max(2, Math.round(((item.value || 0) / max) * (height - 30)));
-    const x = 14 + idx * ((width - 20) / Math.max(1, items.length));
-    const y = height - 20 - h;
-    return `<rect x="${x.toFixed(1)}" y="${y}" width="${bw.toFixed(1)}" height="${h}" rx="3" fill="${CHART_COLORS[idx % CHART_COLORS.length]}"/>
-      <text x="${(x + bw / 2).toFixed(1)}" y="${y - 4}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${item.value}</text>
-      <text x="${(x + bw / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" font-size="8.5" fill="#64748b">${escapeHtml(item.name)}</text>`;
-  }).join('');
-  return `<div class="chart-note">单位：${unit}</div><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${bars}</svg>`;
+/** 折行：超过一行容量时均分成两行（8+1 这种断法很难看），再长则省略 */
+function wrapTwo(text, per = 10) {
+  const s = String(text || '');
+  if (s.length <= per) return [s];
+  const half = Math.ceil(s.length / 2);
+  const head = s.slice(0, half);
+  const tail = s.slice(half, half + per);
+  return [head, s.length > half + per ? `${tail}…` : tail];
 }
 
-function timelineHtml(milestones) {
-  if (!milestones.length) return '<p class="empty">尚未维护关键时间节点，可在「项目总览」添加</p>';
-  const tone = { done: '#0d9488', delay: '#cf2b2b', planned: '#1d4ed8' };
-  return `<div class="timeline">${milestones.map((m) => `<div class="tl-item">
-    <span class="tl-dot" style="background:${tone[m.status] || '#94a3b8'}"></span>
-    <div class="tl-date">${escapeHtml(m.happen_date)}</div>
-    <div class="tl-main"><b>${escapeHtml(m.title)}</b>
-      <span class="tl-badge" style="color:${tone[m.status] || '#64748b'};border-color:${tone[m.status] || '#cbd5e1'}">${escapeHtml(m.status_label || '')}</span>
-      ${m.owner_name ? `<span class="tl-owner">${escapeHtml(m.owner_name)}</span>` : ''}
-      ${m.note ? `<div class="tl-note">${escapeHtml(m.note)}</div>` : ''}
-    </div></div>`).join('')}</div>`;
+const MS_TONE = { done: '#0d9488', delay: '#cf2b2b', planned: '#1d4ed8' };
+
+/**
+ * 多行横向箭头时间轴：一条轨道 = 一个关键子项目，线上等距排布节点，
+ * 点上方为事件简述、下方为日期。等距而非按真实间隔，保证文字不重叠。
+ */
+function svgTimeline(timeline) {
+  const tracks = timeline?.tracks || [];
+  if (!tracks.length) return '<p class="empty">尚未维护关键时间节点，可在「项目总览」按子项目添加</p>';
+  const W = 688;
+  const ROW = 96;
+  const x0 = 134;
+  const x1 = 650;
+
+  const blocks = tracks.map((t) => {
+    const items = t.items || [];
+    const n = items.length;
+    const cxOf = (i) => (n <= 1 ? (x0 + x1) / 2 : x0 + (i * (x1 - x0)) / (n - 1));
+    const label = wrapTwo(t.track, 6);
+    const head = label.map((line, i) => `<text x="0" y="${52 + i * 13}" font-size="10.2" fill="#334155" font-weight="600">${escapeHtml(line)}</text>`).join('');
+
+    const nodes = items.map((m, i) => {
+      const cx = cxOf(i);
+      const tone = MS_TONE[m.status] || '#94a3b8';
+      const lines = wrapTwo(m.title);
+      const texts = lines.map((line, li) => `<text x="${cx.toFixed(1)}" y="${30 + li * 13}" text-anchor="middle" font-size="10.2" fill="#1e293b">${escapeHtml(line)}</text>`).join('');
+      // 已完成实心、计划中空心、延期浅红底加粗描边
+      const dot = m.status === 'done'
+        ? `<circle cx="${cx.toFixed(1)}" cy="62" r="5" fill="${tone}" stroke="#fff" stroke-width="1.6"/>`
+        : `<circle cx="${cx.toFixed(1)}" cy="62" r="5" fill="${m.status === 'delay' ? '#fde8e8' : '#fff'}" stroke="${tone}" stroke-width="${m.status === 'delay' ? 2.8 : 2.2}"/>`;
+      return `${texts}${dot}
+        <text x="${cx.toFixed(1)}" y="80" text-anchor="middle" font-size="9" fill="#64748b" font-family="monospace">${escapeHtml(String(m.happen_date).slice(5))}</text>`;
+    }).join('');
+
+    return `<div class="tl-row">
+      <svg width="${W}" height="${ROW}" viewBox="0 0 ${W} ${ROW}" style="display:block">
+      ${head}
+      <line x1="126" y1="62" x2="${x1}" y2="62" stroke="#c3d2e6" stroke-width="2"/>
+      <path d="M ${x1} 57 L ${x1 + 11} 62 L ${x1} 67 Z" fill="#c3d2e6"/>
+      ${nodes}
+    </svg></div>`;
+  }).join('');
+
+  return `<div class="timeline-rows">${blocks}</div>
+    <div class="tl-legend" style="margin-top:4px">
+      <span><i style="background:#0d9488"></i>已完成</span>
+      <span><i style="background:#fff;border:2px solid #1d4ed8"></i>计划中</span>
+      <span><i style="background:#fff;border:2px solid #cf2b2b"></i>已延期</span>
+    </div>`;
 }
 
 function matrixHtml(matrix) {
   if (!matrix || !matrix.rows.length) return '<p class="empty">项目暂无成员</p>';
-  const roles = matrix.roles || [];
-  const head = `<tr><th class="mx-name">成员</th><th>工号</th><th>部门</th>${roles.map((r) => `<th class="mx-role">${escapeHtml(r)}</th>`).join('')}<th class="mx-num">在办</th><th class="mx-num">超期</th></tr>`;
   const body = matrix.rows.map((r) => `<tr>
     <td class="mx-name"><b>${escapeHtml(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}</td>
     <td class="mono">${escapeHtml(r.emp_no)}</td>
     <td>${escapeHtml(r.department || '—')}</td>
-    ${roles.map((role) => (r.role_label === role ? '<td class="mx-yes">●</td>' : '<td class="mx-no">·</td>')).join('')}
-    <td class="mx-num">${r.unfinished}</td>
-    <td class="mx-num ${r.overdue ? 'warn' : ''}">${r.overdue}</td></tr>`).join('');
-  return `<table class="matrix-table"><thead>${head}</thead><tbody>${body}</tbody></table>
-    <div class="tiny-note">● 表示该成员在本项目中承担该角色；「在办」为当前未闭环记录数（需求 / 事务 / 问题 / 回溯改进），仅用于协作分工参考。</div>`;
+    <td>${r.role_label ? escapeHtml(r.role_label) : '<span class="mx-none">未分配</span>'}</td></tr>`).join('');
+  return `<table class="matrix-table"><thead><tr><th class="mx-name">成员</th><th>工号</th><th>部门</th><th>项目角色</th></tr></thead>
+    <tbody>${body}</tbody></table>
+    <div class="tiny-note">项目角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」中维护，用于明确分工，不作为工作量考核依据。</div>`;
+}
+
+/** 模块概览卡：与大盘 KPI 卡同口径 */
+function moduleCards(charts) {
+  return `<div class="mod-cards">${charts.modules.map((m) => `<div class="mod-card">
+    <div class="mod-top"><span class="mod-name">${escapeHtml(m.label)}</span><span class="mod-rate">完成率 ${m.completion}%</span></div>
+    <div class="mod-num">${m.total}<small>项</small></div>
+    <div class="mod-subs">${m.subs.map(([l, v]) => `<span>${escapeHtml(l)} <b>${v}</b></span>`).join('')}</div>
+  </div>`).join('')}</div>`;
+}
+
+/** 告警卡：即将到期 / 已超期 / 高风险 / 挂起 */
+function alertCards(charts) {
+  const a = charts.alerts;
+  const list = [
+    ['即将到期', a.soon, `${charts.soonDays} 天内`, '#d97706'],
+    ['已超期未闭环', a.overdue, '需尽快处理', '#cf2b2b'],
+    ['高风险未关闭', a.highRisk, '问题列表', '#cf2b2b'],
+    ['当前挂起事项', a.suspended, '等待决策', '#64748b'],
+  ];
+  return `<div class="alert-cards">${list.map(([label, num, note, tone]) => `<div class="alert-card-x">
+    <div class="ac-num" style="color:${tone}">${num}</div>
+    <div class="ac-label">${escapeHtml(label)}</div>
+    <div class="ac-note">${escapeHtml(note)}</div>
+  </div>`).join('')}</div>`;
+}
+
+/** 业务状态分布：按模块拆分的堆叠柱，替代原来的模块闭环对比 */
+function svgStacked(statusChart, { width = 336, height = 156 } = {}) {
+  const cats = statusChart.categories || [];
+  const series = statusChart.series || [];
+  if (!cats.length || !series.length) return '<p class="empty">暂无状态数据</p>';
+  const totals = cats.map((_, ci) => series.reduce((a, s) => a + (s.values[ci] || 0), 0));
+  const max = Math.max(1, ...totals);
+  const baseY = height - 26;
+  const plotH = baseY - 16;
+  const slot = (width - 20) / cats.length;
+  const bw = Math.min(30, slot - 16);
+
+  const bars = cats.map((cat, ci) => {
+    const x = 12 + ci * slot + (slot - bw) / 2;
+    let y = baseY;
+    const segs = series.map((s, si) => {
+      const v = s.values[ci] || 0;
+      if (!v) return '';
+      const h = (v / max) * plotH;
+      y -= h;
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${CHART_COLORS[si % CHART_COLORS.length]}"/>`;
+    }).join('');
+    return `${segs}
+      <text x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${totals[ci]}</text>
+      <text x="${(x + bw / 2).toFixed(1)}" y="${height - 8}" text-anchor="middle" font-size="8.2" fill="#64748b">${escapeHtml(cat)}</text>`;
+  }).join('');
+
+  return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block">${bars}</svg>
+    <div class="stack-legend">${series.map((s, si) => `<span><i style="background:${CHART_COLORS[si % CHART_COLORS.length]}"></i>${escapeHtml(s.name)}</span>`).join('')}</div>`;
+}
+
+/** 风险等级分布：三条带底色的横条 */
+function riskBars(dist) {
+  const total = dist.reduce((a, b) => a + b.value, 0) || 1;
+  if (!dist.length) return '<p class="empty">暂无问题风险数据</p>';
+  const tone = { 高: '#cf2b2b', 中: '#d97706', 低: '#0d9488' };
+  return `<div class="risk-bars">${dist.map((d) => `<div class="rb-row">
+    <span class="rb-name">${escapeHtml(d.name)}风险</span>
+    <span class="rb-track"><i style="width:${Math.round((d.value / total) * 100)}%;background:${tone[d.name] || '#64748b'}"></i></span>
+    <span class="rb-val">${d.value}</span>
+  </div>`).join('')}</div>`;
 }
 
 function reportHtml(report, projectName) {
   const r = report;
   const period = `${r.period.start} 至 ${r.period.end}`;
-  const charts = reportCharts(r);
-  const kpi = [
-    ['新增需求', r.overall.newReq], ['完成需求', r.overall.doneReq], ['未完成需求', r.overall.unfinishedReq],
-    ['新增事务', r.overall.newTxn], ['关闭事务', r.overall.closedTxn], ['新增问题', r.overall.newIssue],
-    ['关闭问题', r.overall.closedIssue], ['完成回溯改进', r.overall.doneImp],
-  ];
+  const charts = r.charts || reportCharts(r);
   const riskRows = r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]);
   const nextRows = [...r.nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
     ...r.nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
@@ -271,10 +373,6 @@ function reportHtml(report, projectName) {
     .sub { color: #64748b; font-size: 9pt; margin-bottom: 12px; }
     .meta { display: flex; gap: 20px; font-size: 8.8pt; color: #475569; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 14px; }
     h2 { font-size: 12pt; margin: 16px 0 8px; padding-left: 8px; border-left: 3px solid #1d4ed8; color: #0f172a; page-break-after: avoid; }
-    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 6px; }
-    .kpi { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
-    .kpi .v { font-size: 16pt; font-weight: 700; color: #1d4ed8; }
-    .kpi .l { font-size: 8.5pt; color: #64748b; }
     table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 8.6pt; }
     th { background: #eff6ff; color: #1e3a8a; text-align: left; padding: 6px 8px; border: 1px solid #dbeafe; font-weight: 600; }
     td { padding: 5px 8px; border: 1px solid #e2e8f0; vertical-align: top; }
@@ -283,6 +381,8 @@ function reportHtml(report, projectName) {
     .manual { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin: 6px 0; white-space: pre-wrap; }
     .goal { background: linear-gradient(180deg,#f5f8ff,#ffffff); border: 1px solid #dbe6f7; border-left: 4px solid #1d4ed8; border-radius: 6px; padding: 11px 14px; margin: 6px 0; white-space: pre-wrap; font-size: 9.8pt; }
     .one-line { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 10pt; color: #0f172a; }
+    .risk-line { background: #fff7f7; border: 1px solid #f3d4d4; border-left: 4px solid #cf2b2b; border-radius: 6px; padding: 10px 13px; font-size: 10.2pt; color: #7f1d1d; font-weight: 600; }
+    .risk-meta { font-size: 8.4pt; color: #94a3b8; margin-top: 4px; }
     .charts { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 4px; width: 100%; }
     .chart-box { border: 1px solid #e8eef7; border-radius: 8px; padding: 9px 10px; background: #fcfdff; box-sizing: border-box; }
     .chart-title { font-size: 9pt; font-weight: 600; color: #334155; margin-bottom: 4px; }
@@ -293,21 +393,37 @@ function reportHtml(report, projectName) {
     .lg-name { flex: 1; color: #475569; }
     .lg-val { font-weight: 700; color: #0f172a; }
     .lg-pct { color: #94a3b8; width: 32px; text-align: right; }
-    .timeline { margin: 8px 0 4px; padding-left: 4px; }
-    .tl-item { position: relative; padding: 0 0 10px 18px; border-left: 2px solid #e2e8f0; }
-    .tl-item:last-child { border-left-color: transparent; padding-bottom: 0; }
-    .tl-dot { position: absolute; left: -6px; top: 3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #e2e8f0; }
-    .tl-date { font-size: 8.4pt; color: #64748b; font-family: monospace; }
-    .tl-main { font-size: 9.4pt; }
-    .tl-badge { font-size: 7.6pt; border: 1px solid; border-radius: 9px; padding: 0 5px; margin-left: 6px; }
-    .tl-owner { font-size: 8.2pt; color: #64748b; margin-left: 6px; }
-    .tl-note { font-size: 8.2pt; color: #64748b; margin-top: 1px; }
-    .matrix-table th.mx-role { text-align: center; width: 54px; }
-    .matrix-table th.mx-num { text-align: center; width: 40px; }
-    .matrix-table td.mx-yes { text-align: center; color: #1d4ed8; font-size: 11pt; }
-    .matrix-table td.mx-no { text-align: center; color: #e2e8f0; }
+    .mod-cards { display: flex; gap: 6px; width: 100%; }
+    .mod-card { flex: 1 1 0; min-width: 0; border: 1px solid #e8eef7; border-radius: 7px; padding: 8px 9px; background: #fcfdff; box-sizing: border-box; }
+    .mod-top { display: flex; justify-content: space-between; align-items: baseline; }
+    .mod-name { font-size: 8.6pt; color: #475569; font-weight: 600; }
+    .mod-rate { font-size: 7.4pt; color: #94a3b8; }
+    .mod-num { font-size: 17pt; font-weight: 700; color: #0f172a; line-height: 1.2; }
+    .mod-num small { font-size: 7.6pt; color: #94a3b8; font-weight: 400; margin-left: 2px; }
+    .mod-subs { display: flex; gap: 7px; font-size: 7.4pt; color: #64748b; margin-top: 2px; }
+    .mod-subs b { color: #1d4ed8; }
+    .alert-cards { display: flex; gap: 6px; width: 100%; margin-top: 6px; }
+    .alert-card-x { flex: 1 1 0; min-width: 0; border: 1px solid #e8eef7; border-radius: 7px; padding: 7px 9px; background: #fff; box-sizing: border-box; }
+    .ac-num { font-size: 15pt; font-weight: 700; line-height: 1.15; }
+    .ac-label { font-size: 8.2pt; color: #475569; }
+    .ac-note { font-size: 7.2pt; color: #94a3b8; }
+    .chart-2col { display: flex; gap: 8px; width: 100%; margin-top: 7px; align-items: flex-start; }
+    .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 7.2pt; color: #64748b; margin-top: 2px; }
+    .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
+    .risk-bars { font-size: 8pt; }
+    .rb-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .rb-name { width: 42px; color: #475569; }
+    .rb-track { flex: 1; height: 8px; background: #eef2f8; border-radius: 4px; overflow: hidden; }
+    .rb-track i { display: block; height: 8px; border-radius: 4px; }
+    .rb-val { width: 20px; text-align: right; font-weight: 700; color: #0f172a; }
+    .timeline-rows { margin: 4px 0 0; }
+    .tl-row { break-inside: avoid; page-break-inside: avoid; }
+    .tl-legend { display: flex; gap: 14px; font-size: 7.8pt; color: #64748b; margin-top: 2px; }
+    .tl-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: -1px; }
+    .matrix-table th.mx-name { width: 22%; }
     .mx-name { white-space: nowrap; }
     .mx-lead { font-size: 7.4pt; color: #1d4ed8; border: 1px solid #cddcf5; border-radius: 8px; padding: 0 4px; margin-left: 4px; }
+    .mx-none { color: #cbd5e1; }
     td.warn { color: #cf2b2b; font-weight: 700; }
     .mono { font-family: monospace; }
     .tiny-note { font-size: 7.8pt; color: #94a3b8; margin-top: 4px; }
@@ -325,12 +441,13 @@ function reportHtml(report, projectName) {
     ${r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'}
 
     <h2>三、关键风险</h2>
-    <p>当前超期任务 <b>${r.risks.overdueTotal}</b> 项，高风险问题 <b>${r.risks.highRisk}</b> 项。</p>
-    ${r.manual && r.manual.risks ? `<div class="manual">${escapeHtml(r.manual.risks)}</div>` : ''}
+    <div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
+    <div class="risk-meta">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项</div>
+    ${dupRisk(r) ? '' : `<div class="manual">${escapeHtml(r.manual.risks)}</div>`}
     ${sectionTable(['模块', '事项', '责任人', '计划时间'], riskRows)}
 
     <h2>四、事项时间轴</h2>
-    ${timelineHtml(r.milestones || [])}
+    ${svgTimeline(r.timeline || { tracks: [], total: 0 })}
 
     <h2>五、下周工作安排</h2>
     ${sectionTable(['模块', '事项', '责任人', '计划时间'], nextRows)}
@@ -338,22 +455,23 @@ function reportHtml(report, projectName) {
     ${nextMilestones.length ? `<div class="tiny-note">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${m.happen_date} ${escapeHtml(m.title)}`).join('　|　')}</div>` : ''}
 
     <h2>六、数据图表</h2>
-    <div class="charts">
-      <div class="chart-box" style="flex:0 0 152px;text-align:center">
-        <div class="chart-title">周期内事项完成情况</div>
-        ${svgDonut(charts.completion, 132)}
-        ${svgLegend(charts.completion)}
-      </div>
+    <div class="chart-title">模块概览</div>
+    ${moduleCards(charts)}
+    ${alertCards(charts)}
+    <div class="chart-2col">
       <div class="chart-box" style="flex:1 1 auto;min-width:0">
-        <div class="chart-title">各模块闭环数量</div>
-        ${svgBars(charts.moduleBars, { width: 250, height: 122 })}
+        <div class="chart-title">业务状态分布</div>
+        <div class="chart-note">按模块拆分当前状态</div>
+        ${svgStacked(charts.statusChart, { width: 330, height: 150 })}
       </div>
-      <div class="chart-box" style="flex:0 0 132px">
-        <div class="chart-title">风险态势</div>
-        ${svgBars(charts.riskBars, { width: 112, height: 122 })}
+      <div class="chart-box" style="flex:0 0 210px">
+        <div class="chart-title">优先级与风险分布</div>
+        <div style="text-align:center">${svgDonut(charts.priority, 96)}</div>
+        ${svgLegend(charts.priority)}
+        <div class="chart-title" style="margin-top:5px">问题风险分布</div>
+        ${riskBars(charts.riskDist)}
       </div>
     </div>
-    <div class="kpis" style="margin-top:10px">${kpi.map(([l, v]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')}</div>
 
     <h2>七、其他详细事项</h2>
     <p class="tiny-note">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</p>
@@ -502,20 +620,27 @@ async function weeklyReportExcel(report) {
   if (manual && manual.summary) textBlock(manual.summary);
   else table(['本周总结'], [], '本周总结未填写');
 
-  // ---------- 三、关键风险 ----------
-  section('三', '关键风险', `当前超期任务 ${risks.overdueTotal} 项，高风险问题 ${risks.highRisk} 项。`);
-  table(['模块', '事项', '责任人', '计划时间'], risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]));
-  if (manual && manual.risks) {
-    const labelRow = ws.addRow(['风险说明（人工填写）']);
-    mergeRow(labelRow, '风险说明（人工填写）', { font: { bold: true, size: 10, color: { argb: 'FF475569' } }, height: 20, fill: 'FFF7F9FC' });
-    textBlock(manual.risks);
+  // ---------- 三、关键风险：先说一句话，再列明细表 ----------
+  section('三', '关键风险', `超期 ${risks.overdueTotal} 项 · 高风险问题 ${risks.highRisk} 项 · 挂起 ${is.suspended} 项`);
+  textBlock(report.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。', 'FFFFF3F3');
+  if (!dupRisk(report)) {
+    textBlock(report.manual.risks);
   }
+  table(['模块', '事项', '责任人', '计划时间'], risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]));
 
-  // ---------- 四、事项时间轴 ----------
-  section('四', '事项时间轴');
-  table(['节点日期', '节点事项', '状态', '负责人', '备注'],
-    (report.milestones || []).map((m) => [m.happen_date, m.title, m.status_label || '', m.owner_name || '', m.note || '']),
-    '尚未维护关键时间节点，可在「项目总览」添加');
+  // ---------- 四、事项时间轴：一行一个关键子项目 ----------
+  section('四', '事项时间轴', '按关键子项目分轨，每轨按计划顺序列出节点');
+  const tracks = (report.timeline && report.timeline.tracks) || [];
+  if (!tracks.length) {
+    table(['关键子项目', '节点日期', '节点事项', '状态'], [], '尚未维护关键时间节点，可在「项目总览」按子项目添加');
+  } else {
+    tracks.forEach((t) => {
+      const headRow = ws.addRow([`${t.track}　（${t.items.length} 个节点${t.delay ? ` · ${t.delay} 项延期` : ''}）`]);
+      mergeRow(headRow, headRow.getCell(1).value, { font: { bold: true, size: 10.5, color: { argb: 'FF1D4ED8' } }, height: 22, fill: 'FFEFF6FF' });
+      table(['节点日期', '节点事项', '状态', '负责人', '备注'],
+        t.items.map((m) => [m.happen_date, m.title, m.status_label || '', m.owner_name || '', m.note || '']));
+    });
+  }
 
   // ---------- 五、下周工作安排 ----------
   section('五', '下周工作安排');
@@ -526,26 +651,53 @@ async function weeklyReportExcel(report) {
     ...nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)]),
   ], '下周暂无计划内事项');
 
-  // ---------- 六、数据图表 ----------
-  // Excel 里画真图表：跨列合并做可视化辅助，同时保留数值表，方便二次统计
-  section('六', '数据图表', '图表与大盘同源，按周报统计周期取数');
-  const chartHead = ws.addRow(['统计项', '数量']);
-  chartHead.height = 24;
-  chartHead.eachCell((c) => headerCellStyle(c));
-  ws.mergeCells(chartHead.number, 2, chartHead.number, 3);
-  const chartRows = [
-    ['新增需求', report.overall.newReq, '完成需求', report.overall.doneReq],
-    ['新增事务', report.overall.newTxn, '关闭事务', report.overall.closedTxn],
-    ['新增问题', report.overall.newIssue, '关闭问题', report.overall.closedIssue],
-    ['新增回溯改进', report.overall.newImp, '完成回溯改进', report.overall.doneImp],
-    ['高风险问题', risks.highRisk, '超期事项', risks.overdueTotal],
-  ];
-  chartRows.forEach((row, idx) => {
+  // ---------- 六、数据图表：与大盘同口径 ----------
+  section('六', '数据图表', '图表与项目大盘同源，口径为当前项目快照');
+  const charts = report.charts || reportCharts(report);
+  const modHead = ws.addRow(['模块', '总量', '完成率', '细分一', '细分二', '细分三']);
+  modHead.height = 24;
+  modHead.eachCell((c) => headerCellStyle(c));
+  charts.modules.forEach((m, idx) => {
+    const row = ws.addRow([m.label, m.total, `${m.completion}%`,
+      ...m.subs.map(([l, v]) => `${l} ${v}`), ...Array(Math.max(0, 3 - m.subs.length)).fill('')]);
+    row.height = 22;
+    row.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
+  });
+
+  const alertHead = ws.addRow(['告警项', '数量', '告警项', '数量']);
+  alertHead.height = 24;
+  alertHead.eachCell((c) => headerCellStyle(c));
+  const a = charts.alerts;
+  [
+    ['即将到期（' + charts.soonDays + ' 天内）', a.soon, '已超期未闭环', a.overdue],
+    ['高风险未关闭问题', a.highRisk, '当前挂起事项', a.suspended],
+  ].forEach((row, idx) => {
     const r1 = ws.addRow(row);
     r1.height = 22;
     r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
   });
-  void chartRows;
+
+  const statusHead = ws.addRow(['模块', ...charts.statusChart.categories]);
+  statusHead.height = 24;
+  statusHead.eachCell((c) => headerCellStyle(c));
+  charts.statusChart.series.forEach((st, idx) => {
+    const r1 = ws.addRow([st.name, ...st.values]);
+    r1.height = 22;
+    r1.eachCell((c) => bodyCellStyle(c, idx % 2 === 1));
+  });
+
+  const distHead = ws.addRow(['优先级', '数量', '风险等级', '数量']);
+  distHead.height = 24;
+  distHead.eachCell((c) => headerCellStyle(c));
+  const maxLen = Math.max(charts.priority.length, charts.riskDist.length);
+  for (let i = 0; i < maxLen; i++) {
+    const row = ws.addRow([
+      charts.priority[i]?.name || '', charts.priority[i]?.value ?? '',
+      charts.riskDist[i]?.name || '', charts.riskDist[i]?.value ?? '',
+    ]);
+    row.height = 22;
+    row.eachCell((c) => bodyCellStyle(c, i % 2 === 1));
+  }
 
   // ---------- 七、其他详细事项 ----------
   section('七', '其他详细事项', '需求 / 事务 / 问题 / 回溯改进 / 培训的本期明细');
@@ -570,36 +722,16 @@ async function weeklyReportExcel(report) {
   subTitle(`培训：本期安排 ${tr.planned.length} 场，完成 ${tr.completed.length} 场`);
   table(['培训主题', '培训人', '培训时间', '状态'], [...trainRows.values()]);
 
-  // ---------- 八、项目人员矩阵 ----------
-  section('八', '项目人员矩阵', '按项目角色排列，仅展示成员在当前项目中承担的角色与在办数量');
+  // ---------- 八、项目人员矩阵：角色只占一列 ----------
+  section('八', '项目人员矩阵', '角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」维护');
   const matrix = report.memberMatrix || { roles: [], rows: [] };
-  const roles = matrix.roles || [];
-  const mHead = ws.addRow(['成员', '工号', '部门', ...roles, '在办', '超期']);
-  mHead.height = 26;
-  mHead.eachCell((c) => headerCellStyle(c));
   if (!matrix.rows.length) {
-    const row = ws.addRow(['项目暂无成员']);
-    mergeRow(row, '项目暂无成员', { font: { size: 10, italic: true, color: { argb: 'FF94A3B8' } }, height: 22 });
+    table(['成员', '工号', '部门', '项目角色'], [], '项目暂无成员');
   } else {
-    matrix.rows.forEach((r, idx) => {
-      const data = [r.name + (r.is_lead ? '（负责人）' : ''), r.emp_no, r.department || '—',
-        ...roles.map((role) => (r.role_label === role ? '●' : '')),
-        r.unfinished, r.overdue];
-      const row = ws.addRow(data);
-      row.height = 22;
-      row.eachCell((c, col) => {
-        bodyCellStyle(c, idx % 2 === 1);
-        if (col > 3 && col <= 3 + roles.length) c.alignment = { vertical: 'middle', horizontal: 'center' };
-        if (col === 4 + roles.length || col === 5 + roles.length) c.alignment = { vertical: 'middle', horizontal: 'center' };
-        if (col === 5 + roles.length && r.overdue) c.font = { name: EXCEL_FONT, size: 10, bold: true, color: { argb: 'FFCF2B2B' } };
-      });
-    });
+    table(['成员', '工号', '部门', '项目角色'],
+      matrix.rows.map((r) => [r.name + (r.is_lead ? '（负责人）' : ''), r.emp_no, r.department || '—', r.role_label || '未分配']));
   }
-  // 列宽补偿：角色列窄一些
-  for (let i = 0; i < roles.length; i++) {
-    const col = ws.getColumn(4 + i);
-    if (col.width > 14) col.width = 12;
-  }
+  ws.getColumn(4).width = 20;
 
   blank();
   const foot = ws.addRow(['本报告由 CANN 项目管理平台自动生成，统计数据来源于平台业务数据库，统计口径为北京时间自然周（周一至周日）。']);

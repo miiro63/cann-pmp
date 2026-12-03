@@ -18,6 +18,7 @@ router.get('/dashboard', auth.requireAuth, projectMiddleware, (req, res) => {
   data.plan = plan.projectPlan(req.project.id);
   data.canEditGoal = !!req.access.isProjectAdmin;
   data.canEditTimeline = !!req.access.isProjectAdmin;
+  data.canEditRole = !!req.access.isProjectAdmin;
   res.json(data);
 });
 

@@ -4,6 +4,14 @@
   const { esc, icon, fmtDateTime, fmtDate } = U;
 
   const CHART_COLORS = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b'];
+
+  /** 人工风险说明与「一句话」是否重复（忽略空白与标点） */
+  function dupRisk(r) {
+    const norm = (v) => String(v || '').replace(/[\s。；;，,、.!！？?]/g, '');
+    const manual = r.manual && r.manual.risks;
+    if (!manual) return true;
+    return norm(manual) === norm(r.riskSentence);
+  }
   const MS_TONE = { done: '#0d9488', delay: '#cf2b2b', planned: '#1d4ed8' };
 
   // 前端预览不引第三方图表库，直接用内联 SVG，保证与 PDF 版式同源
@@ -37,64 +45,120 @@
       <span class="rp-lg-pct">${Math.round((i.value / total) * 100)}%</span></div>`).join('')}</div>`;
   }
 
-  function svgBars(items, width, height) {
-    const max = Math.max(1, ...items.map((i) => i.value || 0));
-    const bw = Math.min(46, (width - 20) / Math.max(1, items.length) - 12);
-    const bars = items.map((item, idx) => {
-      const h = Math.max(2, Math.round(((item.value || 0) / max) * (height - 30)));
-      const x = 14 + idx * ((width - 20) / Math.max(1, items.length));
-      const y = height - 20 - h;
-      return `<rect x="${x.toFixed(1)}" y="${y}" width="${bw.toFixed(1)}" height="${h}" rx="3" fill="${CHART_COLORS[idx % CHART_COLORS.length]}"/>
-        <text x="${(x + bw / 2).toFixed(1)}" y="${y - 4}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${item.value}</text>
-        <text x="${(x + bw / 2).toFixed(1)}" y="${height - 6}" text-anchor="middle" font-size="8.5" fill="#64748b">${esc(item.name)}</text>`;
+  /** 堆叠柱：按模块拆分当前状态，与大盘口径一致 */
+  function svgStacked(statusChart, width, height) {
+    const cats = (statusChart && statusChart.categories) || [];
+    const series = (statusChart && statusChart.series) || [];
+    if (!cats.length || !series.length) return '<div class="rp-note">暂无状态数据</div>';
+    const totals = cats.map((_, ci) => series.reduce((a, s) => a + (s.values[ci] || 0), 0));
+    const max = Math.max(1, ...totals);
+    const baseY = height - 26;
+    const plotH = baseY - 16;
+    const slot = (width - 20) / cats.length;
+    const bw = Math.min(30, slot - 16);
+    const bars = cats.map((cat, ci) => {
+      const x = 12 + ci * slot + (slot - bw) / 2;
+      let y = baseY;
+      const segs = series.map((s, si) => {
+        const v = s.values[ci] || 0;
+        if (!v) return '';
+        const h = (v / max) * plotH;
+        y -= h;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${CHART_COLORS[si % CHART_COLORS.length]}"/>`;
+      }).join('');
+      return `${segs}
+        <text x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${totals[ci]}</text>
+        <text x="${(x + bw / 2).toFixed(1)}" y="${height - 8}" text-anchor="middle" font-size="8.5" fill="#64748b">${esc(cat)}</text>`;
     }).join('');
-    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${bars}</svg>`;
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block">${bars}</svg>
+      <div class="rp-stack-legend">${series.map((s, si) => `<span><i style="background:${CHART_COLORS[si % CHART_COLORS.length]}"></i>${esc(s.name)}</span>`).join('')}</div>`;
   }
 
-  function timelineHtml(list) {
-    if (!list || !list.length) return '<div class="rp-note">尚未维护关键时间节点，可在「项目总览」添加</div>';
-    return `<div class="rp-timeline">${list.map((m) => `<div class="rp-tl-item">
-      <span class="rp-tl-dot" style="background:${MS_TONE[m.status] || '#94a3b8'}"></span>
-      <div class="rp-tl-date">${esc(m.happen_date)}</div>
-      <div><b>${esc(m.title)}</b>
-        <span class="rp-tl-badge" style="color:${MS_TONE[m.status] || '#64748b'};border-color:${MS_TONE[m.status] || '#cbd5e1'}">${esc(m.status_label || '')}</span>
-        ${m.owner_name ? `<span class="rp-tl-owner">${esc(m.owner_name)}</span>` : ''}
-        ${m.note ? `<div class="rp-tl-note">${esc(m.note)}</div>` : ''}
-      </div></div>`).join('')}</div>`;
+  /** 多行横向箭头时间轴：一行 = 一个关键子项目 */
+  function timelineHtml(timeline) {
+    const tracks = (timeline && timeline.tracks) || [];
+    if (!tracks.length) return '<div class="rp-note">尚未维护关键时间节点，可在「项目总览」按子项目添加</div>';
+    const rows = tracks.map((t) => {
+      const n = t.items.length;
+      const pts = t.items.map((m, i) => {
+        const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
+        const tone = MS_TONE[m.status] || '#94a3b8';
+        return `<div class="tl-pt is-${m.status}" style="left:${pos.toFixed(2)}%">
+          <div class="tl-pt-name" title="${esc(m.title)}">${esc(m.title)}</div>
+          <i class="tl-pt-dot" style="border-color:${tone};background:${m.status === 'done' ? tone : m.status === 'delay' ? '#fde8e8' : '#fff'}"></i>
+          <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
+        </div>`;
+      }).join('');
+      const wide = n > 6 ? ` style="min-width:${n * 100}px"` : '';
+      return `<div class="tl-track">
+        <div class="tl-track-name"><b>${esc(t.track)}</b><span>${n} 个节点${t.delay ? ` · <em>${t.delay} 延期</em>` : ''}</span></div>
+        <div class="tl-rail"><div class="tl-rail-inner"${wide}>
+          <i class="tl-line"></i><i class="tl-arrow"></i>${pts}
+        </div></div>
+      </div>`;
+    }).join('');
+    return `<div class="tl-tracks">${rows}</div>
+      <div class="tl-legend"><span><i style="background:#0d9488"></i>已完成</span>
+        <span><i style="background:#fff;border:2px solid #1d4ed8"></i>计划中</span>
+        <span><i style="background:#fff;border:2px solid #cf2b2b"></i>已延期</span></div>`;
   }
 
+  /** 人员矩阵：角色只占一列 */
   function matrixHtml(matrix) {
     if (!matrix || !matrix.rows.length) return '<div class="rp-note">项目暂无成员</div>';
-    const roles = matrix.roles || [];
-    return `<table class="rp-table rp-matrix"><thead><tr><th>成员</th><th>工号</th><th>部门</th>
-      ${roles.map((r) => `<th class="mx-role">${esc(r)}</th>`).join('')}<th class="mx-num">在办</th><th class="mx-num">超期</th></tr></thead>
+    return `<table class="rp-table rp-matrix"><thead><tr><th>成员</th><th>工号</th><th>部门</th><th>项目角色</th></tr></thead>
       <tbody>${matrix.rows.map((r) => `<tr>
         <td class="mx-name"><b>${esc(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}</td>
-        <td class="mono">${esc(r.emp_no)}</td>
+        <td class="t-mono">${esc(r.emp_no)}</td>
         <td>${esc(r.department || '—')}</td>
-        ${roles.map((role) => (r.role_label === role ? '<td class="mx-yes">●</td>' : '<td class="mx-no">·</td>')).join('')}
-        <td class="mx-num">${r.unfinished}</td>
-        <td class="mx-num${r.overdue ? ' warn' : ''}">${r.overdue}</td></tr>`).join('')}</tbody></table>
-      <div class="rp-tiny">● 表示该成员在本项目中承担该角色；「在办」为当前未闭环记录数（需求 / 事务 / 问题 / 回溯改进），仅用于协作分工参考。</div>`;
+        <td>${r.role_label ? esc(r.role_label) : '<span class="t-mute">未分配</span>'}</td>
+      </tr>`).join('')}</tbody></table>
+      <div class="rp-tiny">项目角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」中维护，用于明确分工，不作为工作量考核依据。</div>`;
+  }
+
+  /** 模块概览卡（与大盘 KPI 卡同口径） */
+  function moduleCards(charts) {
+    return `<div class="rp-mod-cards">${(charts.modules || []).map((m) => `<div class="rp-mod">
+      <div class="rp-mod-top"><span>${esc(m.label)}</span><em>完成率 ${m.completion}%</em></div>
+      <div class="rp-mod-num">${m.total}<small>项</small></div>
+      <div class="rp-mod-subs">${m.subs.map(([l, v]) => `<span>${esc(l)} <b>${v}</b></span>`).join('')}</div>
+    </div>`).join('')}</div>`;
+  }
+
+  /** 告警卡 */
+  function alertCards(charts) {
+    const a = charts.alerts || {};
+    const list = [
+      ['即将到期', a.soon || 0, `${charts.soonDays ?? 7} 天内`, '#d97706'],
+      ['已超期未闭环', a.overdue || 0, '需尽快处理', '#cf2b2b'],
+      ['高风险未关闭', a.highRisk || 0, '问题列表', '#cf2b2b'],
+      ['当前挂起事项', a.suspended || 0, '等待决策', '#64748b'],
+    ];
+    return `<div class="rp-alert-cards">${list.map(([label, num, note, tone]) => `<div class="rp-alert">
+      <b style="color:${tone}">${num}</b><span>${esc(label)}</span><em>${esc(note)}</em>
+    </div>`).join('')}</div>`;
+  }
+
+  /** 风险等级分布横条 */
+  function riskBars(dist) {
+    const total = (dist || []).reduce((a, b) => a + b.value, 0) || 1;
+    if (!dist || !dist.length) return '<div class="rp-note">暂无问题风险数据</div>';
+    const tone = { 高: '#cf2b2b', 中: '#d97706', 低: '#0d9488' };
+    return `<div class="rp-risk-bars">${dist.map((d) => `<div class="rb-row">
+      <span class="rb-name">${esc(d.name)}风险</span>
+      <span class="rb-track"><i style="width:${Math.round((d.value / total) * 100)}%;background:${tone[d.name] || '#64748b'}"></i></span>
+      <span class="rb-val">${d.value}</span>
+    </div>`).join('')}</div>`;
   }
 
   function previewHtml(r) {
-    const o = r.overall;
     const table = (heads, rows) => rows.length
       ? `<table class="rp-table"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((c) => `<td>${esc(c ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`
       : '<div class="rp-note">本期无相关记录</div>';
 
     const charts = r.charts || {};
-    const completion = charts.completion || [];
-    const moduleBars = charts.moduleBars || [];
-    const riskBars = charts.riskBars || [];
     const milestones = r.milestones || [];
     const nextMilestones = milestones.filter((m) => m.happen_date >= r.period.start);
-    const kpi = [
-      ['新增需求', o.newReq], ['完成需求', o.doneReq], ['未完成需求', o.unfinishedReq],
-      ['新增事务', o.newTxn], ['关闭事务', o.closedTxn], ['新增问题', o.newIssue],
-      ['关闭问题', o.closedIssue], ['完成回溯改进', o.doneImp],
-    ];
     const nextRows = [
       ...r.nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
       ...r.nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
@@ -116,12 +180,13 @@
       ${r.manual?.summary ? `<div class="rp-one-line">${esc(r.manual.summary)}</div>` : '<div class="rp-note">本周总结未填写</div>'}
 
       <h4>三、关键风险</h4>
-      <div class="rp-note">当前超期任务 <b>${r.risks.overdueTotal}</b> 项，高风险问题 <b>${r.risks.highRisk}</b> 项。</div>
-      ${r.manual?.risks ? `<div class="rp-manual">${esc(r.manual.risks)}</div>` : ''}
+      <div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
+      <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项</div>
+      ${dupRisk(r) ? '' : `<div class="rp-manual">${esc(r.manual.risks)}</div>`}
       ${table(['模块', '事项', '责任人', '计划时间'], r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]))}
 
       <h4>四、事项时间轴</h4>
-      ${timelineHtml(milestones)}
+      ${timelineHtml(r.timeline)}
 
       <h4>五、下周工作安排</h4>
       ${table(['模块', '事项', '责任人', '计划时间'], nextRows)}
@@ -129,24 +194,23 @@
       ${nextMilestones.length ? `<div class="rp-tiny">近期关键节点：${nextMilestones.slice(0, 6).map((m) => `${esc(m.happen_date)} ${esc(m.title)}`).join('　|　')}</div>` : ''}
 
       <h4>六、数据图表</h4>
-      <div class="rp-charts">
-        <div class="rp-chart-box" style="flex:0 0 150px;text-align:center">
-          <div class="rp-chart-title">周期内事项完成情况</div>
-          ${svgDonut(completion, 128)}
-          ${svgLegend(completion)}
-        </div>
+      <div class="rp-chart-title">模块概览</div>
+      ${moduleCards(charts)}
+      ${alertCards(charts)}
+      <div class="rp-charts" style="margin-top:8px">
         <div class="rp-chart-box" style="flex:1 1 auto;min-width:0">
-          <div class="rp-chart-title">各模块闭环数量</div>
-          <div class="rp-tiny">单位：项</div>
-          ${svgBars(moduleBars, 250, 122)}
+          <div class="rp-chart-title">业务状态分布</div>
+          <div class="rp-tiny">按模块拆分当前状态</div>
+          ${svgStacked(charts.statusChart, 330, 150)}
         </div>
-        <div class="rp-chart-box" style="flex:0 0 132px">
-          <div class="rp-chart-title">风险态势</div>
-          <div class="rp-tiny">单位：项</div>
-          ${svgBars(riskBars, 112, 122)}
+        <div class="rp-chart-box" style="flex:0 0 200px">
+          <div class="rp-chart-title">优先级与风险分布</div>
+          <div style="text-align:center">${svgDonut(charts.priority || [], 96)}</div>
+          ${svgLegend(charts.priority || [])}
+          <div class="rp-chart-title" style="margin-top:5px">问题风险分布</div>
+          ${riskBars(charts.riskDist)}
         </div>
       </div>
-      <div class="rp-kpis">${kpi.map(([l, v]) => `<div class="rp-kpi"><b>${v}</b><span>${l}</span></div>`).join('')}</div>
 
       <h4>七、其他详细事项</h4>
       <div class="rp-tiny">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</div>
@@ -280,8 +344,6 @@
             previewBox.innerHTML = U.skeletonTable(6);
             try {
               const res = await App.api.post(`/projects/${pid}/reports/preview`, p);
-              // 预览接口不返回图表聚合，按同一口径在前端补算，保持与 PDF 一致
-              if (res.report && !res.report.charts) res.report.charts = localCharts(res.report);
               previewBox.innerHTML = previewHtml(res.report);
             } catch (e) { previewBox.innerHTML = `<div class="auth-alert">${esc(e.message)}</div>`; }
           };
@@ -307,31 +369,6 @@
     };
 
     await loadList();
-  }
-
-  /** 预览接口只回原始统计，这里按 export.js / reportCharts 的口径补算图表数据 */
-  function localCharts(r) {
-    const o = r.overall || {};
-    const is = r.issues || {};
-    const doneTotal = (o.doneReq || 0) + (o.closedTxn || 0) + (o.closedIssue || 0) + (o.doneImp || 0);
-    const newTotal = (o.newReq || 0) + (o.newTxn || 0) + (o.newIssue || 0) + (o.newImp || 0);
-    return {
-      completion: [
-        { name: '已闭环', value: doneTotal },
-        { name: '仍在推进', value: Math.max(0, newTotal - doneTotal) },
-      ],
-      moduleBars: [
-        { name: '关键需求', value: o.doneReq || 0 },
-        { name: '事务跟踪', value: o.closedTxn || 0 },
-        { name: '问题', value: o.closedIssue || 0 },
-        { name: '回溯改进', value: o.doneImp || 0 },
-      ],
-      riskBars: [
-        { name: '高风险', value: (is.highRisk || []).length },
-        { name: '超期事项', value: r.risks?.overdueTotal || 0 },
-        { name: '挂起事项', value: is.suspended || 0 },
-      ],
-    };
   }
 
   App.views = App.views || {};

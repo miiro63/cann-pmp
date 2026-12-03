@@ -153,6 +153,7 @@ function dashboard(projectId) {
     riskDist,
     trend: trendWeeks(projectId),
     workloadTop,
+    memberMatrix: memberMatrix(projectId, projectplan.listRoles(projectId)),
     recent,
     soonDays,
     generatedAt: new Date().toISOString(),
@@ -259,45 +260,40 @@ function beijingRange(startDate, endDate) {
 }
 
 /**
- * 项目人员矩阵：行=成员，列=项目内角色，单元格=该成员在该角色下的在办 / 超期数量。
- * 数量口径取当前未完成记录（周报关注「谁还欠着什么」），不做工作量排名。
+ * 项目人员矩阵：行=成员，「角色」只占一列（文字），不再为每个角色开一列。
+ * 附带的在办 / 超期数量只在大盘使用，周报矩阵不呈现工作量。
  */
 function memberMatrix(projectId, roles) {
-  const members = db.prepare(`SELECT m.user_id, m.role_label, m.role_in_project, m.created_at,
+  const members = db.prepare(`SELECT m.id AS member_id, m.user_id, m.role_label, m.role_in_project, m.created_at,
       u.name, u.emp_no, u.department, u.role
     FROM project_members m JOIN users u ON u.id=m.user_id
     WHERE m.project_id=? ORDER BY m.role_in_project DESC, u.name`).all(projectId);
-  const roleNames = roles.map((r) => r.name);
   const settings = db.prepare('SELECT soon_days FROM project_settings WHERE project_id=?').get(projectId);
   const soonDays = settings?.soon_days ?? 7;
   const now = new Date();
 
-  // 每个人当前未完成的记录数（按模块），用于角色列的「在办」总量
-  const load = db.prepare(`SELECT * FROM requirements WHERE project_id=? AND deleted_at IS NULL`).all(projectId);
+  // 每个人当前未完成 / 超期的记录数，供大盘矩阵展示
   const personLoad = new Map();
-  const add = (emp, module, overdue) => {
+  const add = (emp, overdue) => {
     if (!emp) return;
-    if (!personLoad.has(emp)) personLoad.set(emp, { total: 0, overdue: 0, modules: {} });
+    if (!personLoad.has(emp)) personLoad.set(emp, { total: 0, overdue: 0 });
     const p = personLoad.get(emp);
     p.total += 1;
     if (overdue) p.overdue += 1;
-    p.modules[module] = (p.modules[module] || 0) + 1;
   };
-  for (const rows of [load]) {
-    for (const r of rows) add(r.owner_emp_no, 'requirements', alertInfo('requirements', r, soonDays, now).level === 'overdue');
-  }
+  const reqs = db.prepare('SELECT * FROM requirements WHERE project_id=? AND deleted_at IS NULL').all(projectId);
+  for (const r of reqs) if (!isDone('requirements', r.status)) add(r.owner_emp_no, alertInfo('requirements', r, soonDays, now).level === 'overdue');
   const txns = db.prepare('SELECT * FROM transactions WHERE project_id=? AND deleted_at IS NULL').all(projectId);
-  for (const r of txns) {
-    if (!isDone('transactions', r.status)) add(r.lab_owner_emp_no || r.site_tracker_emp_no, 'transactions', alertInfo('transactions', r, soonDays, now).level === 'overdue');
-  }
+  for (const r of txns) if (!isDone('transactions', r.status)) add(r.lab_owner_emp_no || r.site_tracker_emp_no, alertInfo('transactions', r, soonDays, now).level === 'overdue');
   const isss = db.prepare('SELECT * FROM issues WHERE project_id=? AND deleted_at IS NULL').all(projectId);
-  for (const r of isss) if (!isDone('issues', r.status)) add(r.owner_emp_no, 'issues', alertInfo('issues', r, soonDays, now).level === 'overdue');
+  for (const r of isss) if (!isDone('issues', r.status)) add(r.owner_emp_no, alertInfo('issues', r, soonDays, now).level === 'overdue');
   const imps = db.prepare('SELECT * FROM improvements WHERE project_id=? AND deleted_at IS NULL').all(projectId);
-  for (const r of imps) if (!isDone('improvements', r.status)) add(r.owner_emp_no, 'improvements', alertInfo('improvements', r, soonDays, now).level === 'overdue');
+  for (const r of imps) if (!isDone('improvements', r.status)) add(r.owner_emp_no, alertInfo('improvements', r, soonDays, now).level === 'overdue');
 
   const rows = members.map((m) => {
-    const p = personLoad.get(m.emp_no) || { total: 0, overdue: 0, modules: {} };
+    const p = personLoad.get(m.emp_no) || { total: 0, overdue: 0 };
     return {
+      member_id: m.member_id,
       user_id: m.user_id,
       name: m.name,
       emp_no: m.emp_no,
@@ -307,39 +303,90 @@ function memberMatrix(projectId, roles) {
       is_lead: m.role_in_project === 'admin',
       unfinished: p.total,
       overdue: p.overdue,
-      modules: p.modules,
     };
   });
-  // 角色列按出现顺序排列；成员身上出现但配置表里没有的角色也补进来，避免矩阵缺列
-  const used = rows.map((r) => r.role_label).filter(Boolean);
-  const columns = [...new Set([...roleNames, ...used])];
-  return { roles: columns, rows, assigned: rows.filter((r) => r.role_label).length, total: rows.length };
+  return {
+    roles: (roles || []).map((r) => r.name),
+    rows,
+    assigned: rows.filter((r) => r.role_label).length,
+    total: rows.length,
+  };
 }
 
-/** 周报图表：整体完成度、模块对比、风险等级分布（不含人员工作量） */
+/** 周报图表：与项目大盘同源（模块卡 / 告警卡 / 状态分布 / 优先级 / 风险），不含人员工作量 */
 function reportCharts(report) {
-  const o = report.overall;
-  const is = report.issues;
-  const doneTotal = o.doneReq + o.closedTxn + o.closedIssue + o.doneImp;
-  const newTotal = o.newReq + o.newTxn + o.newIssue + o.newImp;
-  return {
-    completion: [
-      { name: '已闭环', value: doneTotal },
-      { name: '仍在推进', value: Math.max(0, newTotal - doneTotal) },
-    ],
-    moduleBars: [
-      { name: '关键需求', value: o.doneReq, newCount: o.newReq },
-      { name: '事务跟踪', value: o.closedTxn, newCount: o.newTxn },
-      { name: '问题', value: o.closedIssue, newCount: o.newIssue },
-      { name: '回溯改进', value: o.doneImp, newCount: o.newImp },
-    ],
-    riskBars: [
-      { name: '高风险', value: is.highRisk.length },
-      { name: '超期事项', value: report.risks.overdueTotal },
-      { name: '挂起事项', value: is.suspended },
-    ],
-    milestones: (report.milestones || []).map((m) => ({ name: m.title, date: m.happen_date, status: m.status })),
+  const s = report.snapshot || {};
+  const m = s.metrics || {};
+  const mod = (key, label, subs) => ({
+    key,
+    label,
+    total: m[key]?.total || 0,
+    completion: m[key]?.completion || 0,
+    subs,
+  });
+  const modules = [
+    mod('requirements', '关键需求', [
+      ['已交付', m.requirements?.delivered || 0],
+      ['关闭', m.requirements?.closed || 0],
+      ['P0/P1', m.requirements?.p0p1 || 0],
+    ]),
+    mod('transactions', '事务跟踪', [
+      ['关闭', m.transactions?.done || 0],
+      ['挂起', m.transactions?.suspended || 0],
+      ['超期', m.transactions?.overdue || 0],
+    ]),
+    mod('issues', '问题列表', [
+      ['关闭', m.issues?.done || 0],
+      ['高风险', m.issues?.highRisk || 0],
+      ['超期', m.issues?.overdue || 0],
+    ]),
+    mod('improvements', '回溯改进', [
+      ['完成', m.improvements?.done || 0],
+      ['未完成', m.improvements?.unfinished || 0],
+      ['超期', m.improvements?.overdue || 0],
+    ]),
+  ];
+
+  const statusDist = s.statusDist || {};
+  const statusOrder = ['需求澄清', '方案分析', '待提交JDC', '待RAT评审', 'RAT已接纳', '开发中', '已交付', '关闭', '待开始', '完成'];
+  const moduleKeys = ['requirements', 'transactions', 'issues', 'improvements', 'trainings'];
+  const moduleLabels = { requirements: '关键需求', transactions: '事务跟踪', issues: '问题', improvements: '回溯改进', trainings: '培训' };
+  const statusChart = {
+    categories: moduleKeys.map((k) => moduleLabels[k]),
+    // 只保留在任一模块中出现的状态，避免图例塞满 0 值系列
+    series: statusOrder
+      .map((st) => ({
+        name: st,
+        values: moduleKeys.map((k) => (statusDist[k] || []).find((x) => x.name === st)?.value || 0),
+      }))
+      .filter((x) => x.values.some((v) => v > 0)),
   };
+
+  return {
+    modules,
+    alerts: s.alerts || { soon: 0, overdue: 0, highRisk: 0, suspended: 0 },
+    soonDays: s.soonDays ?? 7,
+    statusChart,
+    priority: (s.priorityDist || []).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    riskDist: ['高', '中', '低']
+      .map((n) => ({ name: n, value: (s.riskDist || []).find((x) => x.name === n)?.value || 0 }))
+      .filter((x) => x.value > 0),
+  };
+}
+
+/** 生成周报第三章的「一句话风险」：人工填写优先取首句，否则用统计口径拼一句 */
+function riskSentence(report) {
+  const manual = String(report.manual?.risks || '').trim();
+  if (manual) return manual.split(/[\n。；]/).map((x) => x.trim()).filter(Boolean)[0] || manual;
+  const { overdueTotal, highRisk, items } = report.risks;
+  const suspended = report.issues?.suspended || 0;
+  if (!overdueTotal && !highRisk && !suspended) return '本期无超期事项与未闭环高风险问题，整体风险可控。';
+  const mods = [...new Set(items.map((i) => i.module))];
+  const parts = [];
+  if (overdueTotal) parts.push(`${overdueTotal} 项超期事项`);
+  if (highRisk) parts.push(`${highRisk} 项未关闭高风险问题`);
+  if (suspended) parts.push(`${suspended} 项挂起事项`);
+  return `当前存在${parts.join('、')}${mods.length ? `，主要集中在${mods.slice(0, 3).join('、')}` : ''}。`;
 }
 
 function inRange(iso, startISO, endISO) {
@@ -395,8 +442,10 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
   void workload; // 周报不再呈现人员工作量，此处保留调用仅为兼容旧报表 JSON 结构
 
   const projectPlan = projectplan.projectPlan(projectId);
+  // 图表区直接复用大盘口径，保证周报里的图与项目总览看到的是同一份数据
+  const board = dashboard(projectId);
 
-  return {
+  const report = {
     project: { id: project.id, name: project.name, code: project.code, owner_name: project.owner_name },
     period: { start: startDate, end: endDate },
     generatedAt: new Date().toISOString(),
@@ -404,7 +453,16 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
     goal: projectPlan.goal,
     goal_updated_at: projectPlan.goal_updated_at,
     milestones: projectPlan.milestones,
+    timeline: projectPlan.timeline,
     memberMatrix: memberMatrix(projectId, projectPlan.roles),
+    snapshot: {
+      metrics: board.metrics,
+      alerts: board.alerts,
+      statusDist: board.statusDist,
+      priorityDist: board.priorityDist,
+      riskDist: board.riskDist,
+      soonDays: board.soonDays,
+    },
     overall: {
       newReq: newReq.length,
       doneReq: requirements.filter((r) => doneReqIds.has(r.id)).length,
@@ -466,6 +524,9 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
       improvements: planNextWeek(improvements).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),
     },
   };
+  report.riskSentence = riskSentence(report);
+  report.charts = reportCharts(report);
+  return report;
 }
 
-module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix, reportCharts };
+module.exports = { dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix, reportCharts, riskSentence };
