@@ -125,32 +125,32 @@ router.put('/:projectId/goal', auth.requireAuth, projectMiddleware, (req, res) =
   res.json({ goal: saved });
 });
 
-// ---------- 关键时间节点（时间轴） ----------
+// ---------- 关键事件（时间轴） ----------
 router.get('/:projectId/milestones', auth.requireAuth, projectMiddleware, (req, res) => {
   res.json({ milestones: plan.listMilestones(req.project.id), canEdit: !!req.access.isProjectAdmin });
 });
 
 router.post('/:projectId/milestones', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键时间节点' });
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键事件' });
   const result = plan.createMilestone(req.project.id, req.body || {}, req.user);
   if (result.error) return res.status(400).json({ error: result.error });
-  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_add', project_id: req.project.id, module: 'projects', record_id: result.milestone.id, description: `新增关键时间节点「${result.milestone.title}」`, ip: req.ip });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_add', project_id: req.project.id, module: 'projects', record_id: result.milestone.id, description: `新增关键事件「${result.milestone.title}」`, ip: req.ip });
   res.status(201).json({ milestone: result.milestone });
 });
 
 router.patch('/:projectId/milestones/:milestoneId', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键时间节点' });
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键事件' });
   const result = plan.updateMilestone(req.project.id, req.params.milestoneId, req.body || {});
   if (result.error) return res.status(result.notFound ? 404 : 400).json({ error: result.error });
-  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_update', project_id: req.project.id, module: 'projects', record_id: result.milestone.id, description: `调整关键时间节点「${result.milestone.title}」`, ip: req.ip });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_update', project_id: req.project.id, module: 'projects', record_id: result.milestone.id, description: `调整关键事件「${result.milestone.title}」`, ip: req.ip });
   res.json({ milestone: result.milestone });
 });
 
 router.delete('/:projectId/milestones/:milestoneId', auth.requireAuth, projectMiddleware, (req, res) => {
-  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键时间节点' });
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可维护关键事件' });
   const result = plan.deleteMilestone(req.project.id, req.params.milestoneId);
   if (result.error) return res.status(result.notFound ? 404 : 400).json({ error: result.error });
-  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_delete', project_id: req.project.id, module: 'projects', record_id: req.params.milestoneId, description: '删除关键时间节点', ip: req.ip });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'milestone_delete', project_id: req.project.id, module: 'projects', record_id: req.params.milestoneId, description: '删除关键事件', ip: req.ip });
   res.json({ ok: true });
 });
 

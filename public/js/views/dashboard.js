@@ -36,7 +36,7 @@
     </div>`;
   }
 
-  // ---------- 项目目标 / 关键时间节点 ----------
+  // ---------- 项目目标 / 关键事件 ----------
   function goalHtml(goal) {
     if (!goal) return '<div class="goal-text is-empty">尚未填写项目目标。项目管理员可在右上角补充目标，填写后会同步出现在周报首章。</div>';
     return `<div class="goal-text">${esc(goal)}</div>`;
@@ -54,7 +54,7 @@
   function timelineHtml(timeline) {
     const tracks = timeline?.tracks || [];
     if (!tracks.length) {
-      return U.emptyState('尚未维护关键时间节点', '按关键子项目添加节点，每个子项目会独占一行时间轴，并自动写入周报', '', 'calendar');
+      return U.emptyState('尚未维护关键事件', '按关键子项目添加节点，每个子项目会独占一行时间轴，并自动写入周报', '', 'calendar');
     }
     const rows = tracks.map((t) => {
       const n = t.items.length;
@@ -153,7 +153,7 @@
         '项目主线',
       ])];
       U.modal({
-        title: isEdit ? '编辑关键时间节点' : '添加关键时间节点',
+        title: isEdit ? '编辑关键事件节点' : '添加关键事件节点',
         sub: '同一「关键子项目」的节点会画在同一行时间轴上',
         body: `<div class="form-grid">
           <div class="field full"><label>关键子项目<span class="hint">同一子项目占一行时间轴</span></label>
@@ -213,7 +213,7 @@
     const manageBtn = body.querySelector('#ms-manage');
     if (manageBtn) manageBtn.onclick = () => {
       U.modal({
-        title: '管理关键时间节点', sub: `共 ${plan.milestones.length} 个节点，点击行可编辑`, wide: true,
+        title: '管理关键事件', sub: `共 ${plan.milestones.length} 个节点，点击行可编辑`, wide: true,
         body: plan.milestones.length ? `<div class="table-wrap"><table class="data">
           <thead><tr><th>关键子项目</th><th>日期</th><th>节点事项</th><th>状态</th><th>负责人</th><th style="text-align:right">操作</th></tr></thead>
           <tbody>${plan.milestones.map((n) => `<tr>
@@ -278,7 +278,7 @@
         </div>
         <div class="ph-actions">
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-goal">${icon('edit')}编辑目标</button>` : ''}
-          ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-ms">${icon('calendar')}关键节点</button>` : ''}
+          ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-ms">${icon('calendar')}关键事件</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-scan">${icon('alert')}执行预警扫描</button>` : ''}
           ${App.state.access?.canReport ? `<button class="btn btn-primary" id="btn-report">${icon('log')}生成项目周报</button>` : ''}
         </div>
@@ -330,7 +330,7 @@
       </div>
 
       <div class="card mt12" id="timeline-card">
-        <div class="card-head"><h3>关键时间节点</h3><span class="ch-sub">按关键子项目分轨 · 共 ${projPlan.timeline?.total || 0} 个节点 / ${projPlan.timeline?.tracks?.length || 0} 条轨道</span>
+        <div class="card-head"><h3>关键事件</h3><span class="ch-sub">按关键子项目分轨 · 共 ${projPlan.timeline?.total || 0} 个节点 / ${projPlan.timeline?.tracks?.length || 0} 条轨道</span>
           <div class="ch-actions">
             ${canEditPlan ? `<button class="btn btn-sm" id="ms-add">${icon('plus')}添加节点</button>` : ''}
             ${canEditPlan ? `<button class="btn btn-sm btn-ghost" id="ms-manage">管理节点</button>` : ''}
@@ -370,9 +370,12 @@
 
       <div class="grid-2 mt12">
         <div class="card">
-          <div class="card-head"><h3>业务状态分布</h3><span class="ch-sub">按模块拆分当前状态</span>
-            <div class="ch-actions"><span class="tiny muted">点击图例可筛选</span></div></div>
-          <div class="card-body"><div id="chart-status" class="chart"></div></div>
+          <div class="card-head"><h3>业务状态分布</h3><span class="ch-sub">每种业务单独一行图例</span>
+            <div class="ch-actions"><span class="tiny muted">悬停查看各状态数量</span></div></div>
+          <div class="card-body">
+            <div id="chart-status" class="chart"></div>
+            <div class="bs-legend" id="status-legend"></div>
+          </div>
         </div>
         <div class="card">
           <div class="card-head"><h3>优先级与风险分布</h3><span class="ch-sub">需求 / 事务优先级 · 问题风险</span></div>
@@ -426,24 +429,24 @@
       node.onclick = () => { location.hash = `#/${node.dataset.nav}`; };
     });
 
-    // status chart
-    const statusDist = data.statusDist;
-    const statusOrder = ['需求澄清', '方案分析', '待提交JDC', '待RAT评审', 'RAT已接纳', '开发中', '已交付', '关闭', '待开始', '完成'];
-    const modules = ['requirements', 'transactions', 'issues', 'improvements', 'trainings'];
-    const categories = modules.map((k) => MODULE_LABEL[k]);
-    const series = statusOrder.map((st, i) => ({
-      name: st, type: 'bar', stack: 'total', barWidth: 22,
-      itemStyle: { color: PALETTE[i % PALETTE.length], borderRadius: i === statusOrder.length - 1 ? [3, 3, 0, 0] : 0 },
-      data: modules.map((k) => (statusDist[k] || []).find((x) => x.name === st)?.value || 0),
-    }));
+    // status chart：口径由服务端统一给出（关键需求除开发中/已交付外合并为「需求分析与版本接纳」），
+    // 图例按业务逐行渲染在图表下方，说明每条柱子属于哪种业务、各状态多少
+    const sc = data.statusChart || { categories: [], series: [], groups: [] };
     chart(body.querySelector('#chart-status'), {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { bottom: 0, itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 10, color: '#64748b' } },
-      grid: { left: 6, right: 12, top: 12, bottom: 44, containLabel: true },
-      xAxis: { type: 'category', data: categories, axisLine: { lineStyle: { color: '#e5eaf2' } }, axisTick: { show: false }, axisLabel: { color: '#64748b', fontSize: 10.5 } },
+      grid: { left: 6, right: 12, top: 14, bottom: 6, containLabel: true },
+      xAxis: { type: 'category', data: sc.categories, axisLine: { lineStyle: { color: '#e5eaf2' } }, axisTick: { show: false }, axisLabel: { color: '#64748b', fontSize: 10.5 } },
       yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
-      series,
+      series: sc.series.map((s, i) => ({
+        name: s.name, type: 'bar', stack: 'total', barWidth: 26,
+        itemStyle: { color: s.color || PALETTE[i % PALETTE.length] },
+        data: s.values,
+      })),
     });
+    body.querySelector('#status-legend').innerHTML = sc.groups.map((g) => `<div class="bs-row">
+      <b>${esc(g.label)}</b>
+      <span class="bs-items">${g.items.map((i) => `<span><i style="background:${i.color}"></i>${esc(i.name)} <em>${i.value}</em></span>`).join('')}</span>
+    </div>`).join('');
 
     chart(body.querySelector('#chart-priority'), {
       tooltip: { trigger: 'item' },

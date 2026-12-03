@@ -14,7 +14,7 @@ const router = express.Router({ mergeParams: true });
 router.get('/dashboard', auth.requireAuth, projectMiddleware, (req, res) => {
   if (!req.access.canDashboard && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有查看项目大盘的权限' });
   const data = dashboard(req.project.id);
-  // 项目目标、关键时间节点与角色矩阵一并返回，大盘首屏即可展示，避免前端多次请求
+  // 项目目标、关键事件与角色矩阵一并返回，大盘首屏即可展示，避免前端多次请求
   data.plan = plan.projectPlan(req.project.id);
   data.canEditGoal = !!req.access.isProjectAdmin;
   data.canEditTimeline = !!req.access.isProjectAdmin;
@@ -158,10 +158,18 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (
   let layout = null;
   try { layout = JSON.parse(row.layout_json || 'null'); } catch { layout = null; }
   applyLayout(stats, layout);
-  const format = req.query.format === 'xlsx' ? 'xlsx' : 'pdf';
+  const format = ['xlsx', 'png'].includes(req.query.format) ? req.query.format : 'pdf';
   const filename = `${req.project.name}-周报-${row.period_start}-${row.period_end}`;
   try {
-    if (format === 'xlsx') {
+    if (format === 'png') {
+      const filePath = await exporter.weeklyReportPng(stats);
+      const buf = require('fs').readFileSync(filePath);
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.png')}`);
+      res.setHeader('Content-Length', buf.length);
+      res.end(buf);
+      auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `下载周报长图（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
+    } else if (format === 'xlsx') {
       const buf = await exporter.weeklyReportExcel(stats);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.xlsx')}`);
@@ -180,7 +188,7 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (
     }
   } catch (e) {
     console.error('[report download]', e.message, e.detail ? `\n${e.detail}` : '');
-    const msg = e.message && e.message.startsWith('PDF 生成失败') ? e.message : '文件生成失败，请稍后重试';
+    const msg = e.message && /文件生成失败|PDF 生成失败|图片生成失败/.test(e.message) ? e.message : '文件生成失败，请稍后重试';
     if (!res.headersSent) res.status(500).json({ error: msg });
   }
 });

@@ -124,7 +124,14 @@
           </div>
         </div></div>`);
       document.body.appendChild(node);
-      const close = (val) => { node.remove(); resolve(val); };
+      const close = (val) => {
+        document.removeEventListener('keydown', onKey);
+        node.remove();
+        resolve(val);
+      };
+      // Esc 等同于「取消」，弹窗多的时候不用每次找按钮
+      const onKey = (e) => { if (e.key === 'Escape') close(false); };
+      document.addEventListener('keydown', onKey);
       $('[data-x="cancel"]', node).onclick = () => close(false);
       $('[data-x="ok"]', node).onclick = () => close(true);
       node.addEventListener('click', (e) => { if (e.target === node) close(false); });
@@ -142,7 +149,12 @@
         ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
       </div></div>`);
     document.body.appendChild(node);
-    const close = () => node.remove();
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      node.remove();
+    };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
     node.addEventListener('click', (e) => { if (e.target === node) close(); });
     const btn = $('[data-x="close"]', node);
     if (btn) btn.onclick = close;

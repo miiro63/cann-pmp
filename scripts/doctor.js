@@ -66,12 +66,17 @@ if (total > 0) {
   }
 }
 
-// 4. PDF 依赖（周报导出需要）
+// 4. PDF / 图片依赖（周报导出需要）
 console.log('\n[4] PDF 依赖');
 try {
   const r = require('child_process').spawnSync('python3', ['-c', 'import weasyprint,sys;print(weasyprint.__version__)'], { encoding: 'utf8', timeout: 30000 });
   if (r.status === 0) ok(`weasyprint ${String(r.stdout).trim()}`);
   else { bad('weasyprint 不可用（周报 PDF 导出会失败）'); tip('sudo pip3 install --break-system-packages weasyprint'); }
+} catch (e) { bad(`无法调用 python3：${e.message}`); }
+try {
+  const r = require('child_process').spawnSync('python3', ['-c', 'import pypdfium2, PIL; print("ok")'], { encoding: 'utf8', timeout: 30000 });
+  if (r.status === 0) ok('pypdfium2 / pillow 可用（PNG 长图与 Excel 内嵌图）');
+  else { bad('pypdfium2 / pillow 不可用（PNG 长图与 Excel 内嵌图会失败）'); tip('sudo pip3 install --break-system-packages pypdfium2 pillow'); }
 } catch (e) { bad(`无法调用 python3：${e.message}`); }
 try {
   const r = require('child_process').spawnSync('fc-list', [':lang=zh'], { encoding: 'utf8', timeout: 20000 });

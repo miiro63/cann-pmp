@@ -695,8 +695,14 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rp-alert b { font-size: 16px; line-height: 1.15; }
 .rp-alert span { font-size: 10.5px; color: var(--ink-2); }
 .rp-alert em { font-size: 9.5px; color: var(--muted-2); font-style: normal; }
-.rp-stack-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 9.5px; color: var(--muted); margin-top: 2px; }
-.rp-stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
+/* 业务状态分布：每种业务一行图例，避免十几条状态混在一起看不清归属 */
+.rp-sl-rows { margin-top: 4px; }
+.rp-sl-row { display: flex; align-items: baseline; gap: 6px; font-size: 10px; color: var(--muted); line-height: 1.7; }
+.rp-sl-row > b { flex: 0 0 48px; font-weight: 600; color: var(--ink-2); }
+.rp-sl-items { display: flex; flex-wrap: wrap; gap: 1px 9px; min-width: 0; }
+.rp-sl-items span { white-space: nowrap; }
+.rp-sl-items i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
+.rp-sl-items em { font-style: normal; font-weight: 700; color: var(--ink); }
 .rp-risk-bars { font-size: 10.5px; }
 .rp-risk-bars .rb-row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
 .rp-risk-bars .rb-name { width: 42px; color: var(--muted); }
@@ -711,6 +717,15 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .report-preview .tl-rail-inner { height: 58px; }
 .report-preview .tl-line { top: 32px; }
 .report-preview .tl-arrow { top: 27px; }
+
+/* ---------- 大盘业务状态分布图例（每业务一行） ---------- */
+.bs-legend { margin-top: 6px; }
+.bs-row { display: flex; align-items: baseline; gap: 8px; font-size: 11px; color: var(--muted); line-height: 1.75; }
+.bs-row > b { flex: 0 0 52px; font-weight: 600; color: var(--ink-2); }
+.bs-items { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.bs-items span { white-space: nowrap; }
+.bs-items i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 4px; }
+.bs-items em { font-style: normal; font-weight: 700; color: var(--ink); }
 
 /* ---------- 周报正文抬头（预览与编辑页共用） ---------- */
 .rp-doc-head { border-bottom: 2px solid var(--primary); padding-bottom: 10px; margin-bottom: 4px; }

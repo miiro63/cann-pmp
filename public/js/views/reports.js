@@ -10,7 +10,7 @@
   const SECTIONS = [
     { key: 'goal', title: '项目目标' },
     { key: 'summary', title: '一句话进展' },
-    { key: 'timeline', title: '事项时间轴' },
+    { key: 'timeline', title: '关键事件' },
     { key: 'charts', title: '数据图表' },
     { key: 'risks', title: '关键风险' },
     { key: 'details', title: '其他详细事项' },
@@ -25,14 +25,6 @@
   function personName(v) {
     const s = String(v == null ? '' : v).trim();
     return !s || UUID_RE.test(s) ? '' : s;
-  }
-
-  /** 人工风险说明与「一句话」是否重复（忽略空白与标点） */
-  function dupRisk(r) {
-    const norm = (v) => String(v || '').replace(/[\s。；;，,、.!！？?]/g, '');
-    const manual = r.manual && r.manual.risks;
-    if (!manual) return true;
-    return norm(manual) === norm(r.riskSentence);
   }
 
   function normalizeLayout(raw, r) {
@@ -112,20 +104,29 @@
         if (!v) return '';
         const h = (v / max) * plotH;
         y -= h;
-        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${CHART_COLORS[si % CHART_COLORS.length]}"/>`;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${s.color || CHART_COLORS[si % CHART_COLORS.length]}"/>`;
       }).join('');
       return `${segs}
         <text x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${totals[ci]}</text>
         <text x="${(x + bw / 2).toFixed(1)}" y="${height - 8}" text-anchor="middle" font-size="8.5" fill="#64748b">${esc(cat)}</text>`;
     }).join('');
-    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block">${bars}</svg>
-      <div class="rp-stack-legend">${series.map((s, si) => `<span><i style="background:${CHART_COLORS[si % CHART_COLORS.length]}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block">${bars}</svg>`;
+  }
+
+  /** 业务状态图例：一种业务一行，写明业务名与各状态数量 */
+  function statusLegend(statusChart) {
+    const groups = (statusChart && statusChart.groups) || [];
+    if (!groups.length) return '';
+    return `<div class="rp-sl-rows">${groups.map((g) => `<div class="rp-sl-row">
+      <b>${esc(g.label)}</b>
+      <span class="rp-sl-items">${g.items.map((i) => `<span><i style="background:${i.color}"></i>${esc(i.name)} <em>${i.value}</em></span>`).join('')}</span>
+    </div>`).join('')}</div>`;
   }
 
   /** 多行横向箭头时间轴：一行 = 一个关键子项目 */
   function timelineHtml(timeline) {
     const tracks = (timeline && timeline.tracks) || [];
-    if (!tracks.length) return '<div class="rp-note">尚未维护关键时间节点，可在「项目总览」按子项目添加</div>';
+    if (!tracks.length) return '<div class="rp-note">尚未维护关键事件，可在「项目总览」按子项目添加</div>';
     const rows = tracks.map((t) => {
       const n = t.items.length;
       const pts = t.items.map((m, i) => {
@@ -205,14 +206,6 @@
       : `<div class="rp-note">${esc(emptyTip || '本期无相关记录')}</div>`;
   }
 
-  function riskListHtml(r) {
-    const riskSum = (r.risks && r.risks.summary) || { items: [], total: 0, rest: 0 };
-    const items = riskSum.items.length
-      ? `<ul class="rp-risk-list">${riskSum.items.map((x) => `<li class="${x.level}">${esc(x.title)}<span class="rk-meta">${esc(x.note || '')}</span></li>`).join('')}</ul>`
-      : '';
-    return { riskSum, html: items };
-  }
-
   /**
    * 单个板块内容。editable=true 时，文字段落渲染为 textarea（编辑页用）。
    */
@@ -241,7 +234,7 @@
         <div class="rp-charts">
           <div class="rp-chart-box rp-cb-main">
             <div class="rp-chart-title">业务状态分布</div>
-            <div class="rp-tiny">按模块拆分当前状态</div>
+            <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
             ${svgStacked(charts.statusChart, 330, 176)}
           </div>
           <div class="rp-chart-box rp-cb-side">
@@ -255,22 +248,17 @@
               ${riskBars(charts.riskDist)}
             </div>
           </div>
-        </div>`;
+        </div>
+        ${statusLegend(charts.statusChart)}`;
     }
 
+    // 关键风险只保留一句话，完整清单落在「其他详细事项 · 风险明细」
     if (key === 'risks') {
-      const { riskSum, html } = riskListHtml(r);
       if (editable) {
         return `<textarea class="rpe-ta rpe-ta-risk" data-text="riskLine" rows="2" placeholder="用一句话概括本期最关键的风险">${esc(texts.riskLine)}</textarea>
-          ${html}
-          <div class="rpe-sub-label">补充风险说明<span>选填，留空则不输出</span></div>
-          <textarea class="rpe-ta" data-text="risks" rows="2" placeholder="如：依赖组件交付延期，可能影响 12 月版本发布">${esc(texts.risks)}</textarea>
-          <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「其他详细事项」风险明细` : ''}</div>`;
+          <div class="rp-tiny">完整清单（超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项）见「其他详细事项 · 风险明细」</div>`;
       }
-      return `<div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>
-        ${dupRisk(r) ? '' : `<div class="rp-manual">${esc(r.manual.risks)}</div>`}
-        ${html}
-        <div class="rp-tiny">超期 ${r.risks.overdueTotal} 项 · 高风险问题 ${r.risks.highRisk} 项 · 挂起 ${r.issues.suspended} 项${riskSum.rest ? ` · 其余 ${riskSum.rest} 项见「其他详细事项」风险明细` : ''}</div>`;
+      return `<div class="rp-risk-line">${esc(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>`;
     }
 
     if (key === 'details') {
@@ -345,13 +333,14 @@
         <div class="rpe-bar-main">
           <div class="crumb"><a href="#/reports">项目周报</a> · <b>编辑</b></div>
           <div class="rpe-bar-title">${esc(r.project.name)}周报 <span>v${meta.version}</span></div>
-          <div class="rpe-bar-meta">${esc(meta.period_start)} ~ ${esc(meta.period_end)} · 直接修改文字；板块标题右侧可上移 / 下移 / 隐藏；导出的 PDF / Excel 与本页一致</div>
+          <div class="rpe-bar-meta">${esc(meta.period_start)} ~ ${esc(meta.period_end)} · 直接修改文字；板块标题右侧可上移 / 下移 / 隐藏；导出的 PDF / Excel / PNG 长图与本页一致</div>
         </div>
         <div class="rpe-bar-actions">
           <button class="btn btn-sm" id="rpe-back">返回列表</button>
           <button class="btn btn-sm" id="rpe-reset">恢复默认</button>
           <button class="btn btn-sm" id="rpe-save">保存</button>
           <button class="btn btn-sm" id="rpe-xlsx">导出 Excel</button>
+          <button class="btn btn-sm" id="rpe-png">导出 PNG 长图</button>
           <button class="btn btn-sm btn-primary" id="rpe-pdf">导出 PDF</button>
         </div>
       </div>
@@ -444,9 +433,11 @@
     };
     root.querySelector('#rpe-pdf').onclick = () => exportAs('pdf');
     root.querySelector('#rpe-xlsx').onclick = () => exportAs('xlsx');
+    root.querySelector('#rpe-png').onclick = () => exportAs('png');
     if (!canDownload) {
       root.querySelector('#rpe-pdf').disabled = true;
       root.querySelector('#rpe-xlsx').disabled = true;
+      root.querySelector('#rpe-png').disabled = true;
       root.querySelector('#rpe-pdf').title = '仅超级管理员、管理员与项目管理员可导出';
     }
     root.querySelector('#rpe-reset').onclick = async () => {
@@ -475,13 +466,13 @@
     root.innerHTML = `<div class="page">
       <div class="page-head">
         <div class="ph-main"><div class="crumb">数据分析 · <b>${esc(App.state.project?.name || '')}</b></div><h1>项目周报</h1>
-          <p>按北京时间自然周统计，自动汇总项目目标、关键时间节点、数据图表、关键风险与人员角色矩阵</p></div>
+          <p>按北京时间自然周统计，自动汇总项目目标、关键事件、数据图表、关键风险与人员角色矩阵</p></div>
         <div class="ph-actions">
           ${canReport ? `<button class="btn btn-primary" id="gen-report">${icon('plus')}生成周报</button>` : ''}
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h3>历史周报</h3><span class="ch-sub">点「导出周报」进入编辑页，可调整文字、板块顺序与取舍后导出 PDF / Excel</span></div>
+        <div class="card-head"><h3>历史周报</h3><span class="ch-sub">点「导出周报」进入编辑页，可调整文字、板块顺序与取舍后导出 PDF / Excel / PNG 长图</span></div>
         <div id="report-list">${U.skeletonTable(5)}</div>
       </div>
     </div>`;

@@ -149,6 +149,7 @@ function dashboard(projectId) {
     },
     alerts: { soon, overdue, highRisk: issueMetric.highRisk, suspended },
     statusDist,
+    statusChart: statusChartOf(statusDist),
     priorityDist,
     riskDist,
     trend: trendWeeks(projectId),
@@ -313,6 +314,73 @@ function memberMatrix(projectId, roles) {
   };
 }
 
+/**
+ * 业务状态分布的展示口径（大盘与周报共用，保证两处一致）：
+ * 关键需求的「需求澄清 / 方案分析 / 待提交JDC / 待RAT评审 / RAT已接纳 / 关闭」
+ * 统一并入「需求分析与版本接纳」，只把真正在开发和已交付的单独拆出来；
+ * 其余业务保持自身状态，图例按业务各占一行，避免十几条图例糊在一起。
+ */
+const STATUS_MODULES = [
+  { key: 'requirements', label: '关键需求' },
+  { key: 'transactions', label: '事务跟踪' },
+  { key: 'issues', label: '问题' },
+  { key: 'improvements', label: '回溯改进' },
+  { key: 'trainings', label: '培训' },
+];
+const REQ_MERGED = '需求分析与版本接纳';
+const REQ_KEEP = ['开发中', '已交付'];
+const STATUS_ORDER = {
+  requirements: [REQ_MERGED, '开发中', '已交付'],
+  transactions: ['开启', '挂起', '关闭'],
+  issues: ['开启', '挂起', '关闭'],
+  improvements: ['开启', '挂起', '关闭'],
+  trainings: ['待开始', '完成'],
+};
+const STATUS_COLOR = {
+  [REQ_MERGED]: '#7c3aed',
+  开发中: '#1d4ed8',
+  已交付: '#0f8f68',
+  开启: '#0ea5e9',
+  挂起: '#d97706',
+  关闭: '#94a3b8',
+  待开始: '#93a9c8',
+  完成: '#0d9488',
+};
+const STATUS_COLOR_FALLBACK = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b', '#0f8f68'];
+
+function statusChartOf(statusDist = {}) {
+  const groups = STATUS_MODULES.map(({ key, label }) => {
+    const rows = statusDist[key] || [];
+    let items;
+    if (key === 'requirements') {
+      const merged = rows.filter((x) => !REQ_KEEP.includes(x.name)).reduce((a, x) => a + (x.value || 0), 0);
+      items = [
+        { name: REQ_MERGED, value: merged },
+        { name: '开发中', value: rows.find((x) => x.name === '开发中')?.value || 0 },
+        { name: '已交付', value: rows.find((x) => x.name === '已交付')?.value || 0 },
+      ];
+    } else {
+      const order = STATUS_ORDER[key] || [];
+      const rank = (n) => { const i = order.indexOf(n); return i < 0 ? 99 : i; };
+      items = rows.map((x) => ({ name: x.name, value: x.value || 0 }))
+        .sort((a, b) => rank(a.name) - rank(b.name) || b.value - a.value);
+    }
+    return { key, label, items: items.filter((i) => i.value > 0), total: items.reduce((a, i) => a + i.value, 0) };
+  }).filter((g) => g.total > 0);
+
+  const names = [...new Set(groups.flatMap((g) => g.items.map((i) => i.name)))];
+  let fi = 0;
+  const colorOf = {};
+  names.forEach((n) => { colorOf[n] = STATUS_COLOR[n] || STATUS_COLOR_FALLBACK[fi++ % STATUS_COLOR_FALLBACK.length]; });
+  groups.forEach((g) => g.items.forEach((i) => { i.color = colorOf[i.name]; }));
+
+  return {
+    categories: groups.map((g) => g.label),
+    groups,
+    series: names.map((n) => ({ name: n, color: colorOf[n], values: groups.map((g) => g.items.find((i) => i.name === n)?.value || 0) })),
+  };
+}
+
 /** 周报图表：与项目大盘同源（模块卡 / 告警卡 / 状态分布 / 优先级 / 风险），不含人员工作量 */
 function reportCharts(report) {
   const s = report.snapshot || {};
@@ -347,20 +415,7 @@ function reportCharts(report) {
     ]),
   ];
 
-  const statusDist = s.statusDist || {};
-  const statusOrder = ['需求澄清', '方案分析', '待提交JDC', '待RAT评审', 'RAT已接纳', '开发中', '已交付', '关闭', '待开始', '完成'];
-  const moduleKeys = ['requirements', 'transactions', 'issues', 'improvements', 'trainings'];
-  const moduleLabels = { requirements: '关键需求', transactions: '事务跟踪', issues: '问题', improvements: '回溯改进', trainings: '培训' };
-  const statusChart = {
-    categories: moduleKeys.map((k) => moduleLabels[k]),
-    // 只保留在任一模块中出现的状态，避免图例塞满 0 值系列
-    series: statusOrder
-      .map((st) => ({
-        name: st,
-        values: moduleKeys.map((k) => (statusDist[k] || []).find((x) => x.name === st)?.value || 0),
-      }))
-      .filter((x) => x.values.some((v) => v > 0)),
-  };
+  const statusChart = statusChartOf(s.statusDist || {});
 
   return {
     modules,
@@ -381,7 +436,7 @@ function reportCharts(report) {
 const REPORT_SECTIONS = [
   { key: 'goal', title: '项目目标' },
   { key: 'summary', title: '一句话进展' },
-  { key: 'timeline', title: '事项时间轴' },
+  { key: 'timeline', title: '关键事件' },
   { key: 'charts', title: '数据图表' },
   { key: 'risks', title: '关键风险' },
   { key: 'details', title: '其他详细事项' },
@@ -690,6 +745,6 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
 
 module.exports = {
   dashboard, workloadRows, buildWeeklyReport, trendWeeks, DONE_STATUS, pct, beijingRange, memberMatrix,
-  reportCharts, riskSentence, riskSummary, REPORT_SECTIONS, REPORT_SECTION_KEYS, REPORT_SECTION_TITLE,
+  reportCharts, statusChartOf, riskSentence, riskSummary, REPORT_SECTIONS, REPORT_SECTION_KEYS, REPORT_SECTION_TITLE,
   defaultLayout, normalizeLayout, applyLayout,
 };

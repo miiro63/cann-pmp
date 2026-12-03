@@ -515,7 +515,7 @@ test('周报包含目标/时间轴/人员矩阵，且不再呈现人员工作量
   const detail = await admin.req(`/api/projects/${projectId}/reports/${reportId}`);
   const r = detail.data.report.stats;
   assert.match(r.goal || '', /自动化测试项目目标/);
-  assert.ok(Array.isArray(r.milestones) && r.milestones.length >= 1, '周报应包含事项时间轴');
+  assert.ok(Array.isArray(r.milestones) && r.milestones.length >= 1, '周报应包含关键事件');
   assert.ok(r.memberMatrix && r.memberMatrix.rows.length >= 1, '周报应包含项目人员矩阵');
   assert.ok(r.memberMatrix.roles.includes('测试'), '矩阵列应来自项目角色配置');
   assert.match(detail.data.report.summary || '', /一句话进展/, '人工填写的一句话进展应落库');
@@ -533,7 +533,7 @@ test('周报包含目标/时间轴/人员矩阵，且不再呈现人员工作量
   ws.eachRow((row) => row.eachCell({ includeEmpty: false }, (c) => texts.push(String(c.value ?? ''))));
   const joined = texts.join('\n');
   // 新顺序：时间轴紧跟一句话进展，图表其后；下周安排放在人员矩阵之前
-  const order = ['项目目标', '一句话进展', '事项时间轴', '数据图表', '关键风险', '其他详细事项', '下周工作安排', '项目人员矩阵'];
+  const order = ['项目目标', '一句话进展', '关键事件', '数据图表', '关键风险', '其他详细事项', '下周工作安排', '项目人员矩阵'];
   let last = -1;
   for (const name of order) {
     const idx = joined.indexOf(name);
@@ -696,7 +696,21 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   assert.ok(r.charts && Array.isArray(r.charts.modules) && r.charts.modules.length === 4, '应带 4 张模块卡');
   const m = r.charts.modules.find((x) => x.key === 'requirements');
   assert.ok('total' in m && 'completion' in m && Array.isArray(m.subs), '模块卡应含总量/完成率/细分');
-  assert.ok(r.charts.statusChart && r.charts.statusChart.categories.length === 5, '状态分布应覆盖 5 个模块');
+  // 状态分布：按业务分组，关键需求除「开发中 / 已交付」外合并为「需求分析与版本接纳」
+  const sc = r.charts.statusChart;
+  assert.ok(sc && Array.isArray(sc.groups) && sc.groups.length >= 1, '状态分布应按业务分组');
+  assert.deepEqual(sc.categories, sc.groups.map((g) => g.label), '柱状图分类应与业务分组一致');
+  const reqGroup = sc.groups.find((g) => g.key === 'requirements');
+  if (reqGroup) {
+    const names = reqGroup.items.map((i) => i.name);
+    // 只允许出现合并后的三类：其余状态一律并入「需求分析与版本接纳」
+    for (const name of names) {
+      assert.ok(['需求分析与版本接纳', '开发中', '已交付'].includes(name), `关键需求不应单列状态「${name}」`);
+    }
+    assert.ok(reqGroup.items.every((i) => i.color && i.value > 0), '每条图例都应带颜色与数量');
+    assert.equal(reqGroup.items.reduce((a, i) => a + i.value, 0), reqGroup.total);
+  }
+  assert.ok(sc.series.every((s1) => s1.values.length === sc.groups.length), '每个状态系列应对齐业务数量');
   assert.ok(r.charts.alerts && 'soon' in r.charts.alerts);
   assert.ok(Array.isArray(r.charts.priority) && Array.isArray(r.charts.riskDist));
 
@@ -727,6 +741,8 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   const iDetail = text.indexOf('风险明细');
   assert.ok(iDetail > iOther, '风险明细表应落在第七章「其他详细事项」内');
   assert.ok(text.indexOf('数据图表') < iRisk, '数据图表应排在关键风险之前');
+  // 时间轴与图表在 Excel 里以图片形式呈现，不再是文字表格
+  assert.ok(ws.getImages().length >= 2, `Excel 应内嵌关键事件与数据图表两张图，实际 ${ws.getImages().length}`);
   // 概述条数上限 5
   assert.ok(Array.isArray(r.risks.summary.items), '应返回风险概述列表');
   assert.ok(r.risks.summary.items.length <= 5, `风险概述不超过 5 条，实际 ${r.risks.summary.items.length}`);
@@ -786,6 +802,16 @@ test('周报编辑页：可保存板块顺序、隐藏板块与文字，并同�
   const pdf = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=pdf`, { raw: true });
   assert.equal(pdf.status, 200);
   assert.match(pdf.headers.get('content-type') || '', /pdf/);
+
+  // PNG 长图：一张图、无分页
+  const png = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=png`, { raw: true });
+  assert.equal(png.status, 200, 'PNG 长图应可下载');
+  assert.match(png.headers.get('content-type') || '', /image\/png/);
+  const pngBuf = Buffer.from(await png.arrayBuffer());
+  assert.equal(pngBuf.slice(1, 4).toString(), 'PNG', '返回的应是 PNG 文件');
+  const pngW = pngBuf.readUInt32BE(16);
+  const pngH = pngBuf.readUInt32BE(20);
+  assert.ok(pngW > 800 && pngH > pngW, `长图应是一张竖长图，实际 ${pngW}x${pngH}`);
 
   await admin.req(`/api/projects/${projectId}/reports/${reportId}`, { method: 'DELETE' });
 });
