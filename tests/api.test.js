@@ -374,8 +374,13 @@ test('项目目标仅超管/管理员/项目管理员可编辑，且项目管理
   res = await pa.req(`/api/projects/${projectId}/goal`, { method: 'PUT', body: { goal: '越权写入' } });
   assert.equal(res.status, 403);
   const own = await pa.req('/api/projects');
-  res = await pa.req(`/api/projects/${own.data.projects[0].id}/goal`, { method: 'PUT', body: { goal: '项目管理员写入的目标' } });
+  const ownProject = own.data.projects[0];
+  // 演示项目可能已有真实目标，写入前先记下原值，断言完原样写回，避免污染演示数据
+  const originalGoal = ownProject.goal || '';
+  res = await pa.req(`/api/projects/${ownProject.id}/goal`, { method: 'PUT', body: { goal: '项目管理员写入的目标' } });
   assert.equal(res.status, 200, JSON.stringify(res.data));
+  const restore = await pa.req(`/api/projects/${ownProject.id}/goal`, { method: 'PUT', body: { goal: originalGoal } });
+  assert.equal(restore.status, 200, '还原演示项目目标应成功');
 });
 
 test('关键时间节点支持多节点增删改与展示态降级', async () => {
@@ -588,10 +593,13 @@ test('大盘人员矩阵用单列角色，并附带在办与超期数量', async
   const ownDash = await pa.req(`/api/projects/${ownId}/dashboard`);
   const target = ownDash.data.memberMatrix.rows.find((r) => r.emp_no !== 'C0105');
   if (target) {
+    const before = target.role_label || '';
     const res = await pa.req(`/api/projects/${ownId}/members/${target.member_id}`, { method: 'PATCH', body: { role_label: '开发' } });
     assert.equal(res.status, 200, JSON.stringify(res.data));
     const after = await pa.req(`/api/projects/${ownId}/dashboard`);
     assert.equal(after.data.memberMatrix.rows.find((r) => r.member_id === target.member_id).role_label, '开发');
+    // 还原演示项目里原本的角色，避免测试污染演示数据
+    await pa.req(`/api/projects/${ownId}/members/${target.member_id}`, { method: 'PATCH', body: { role_label: before } });
   }
 });
 
@@ -644,4 +652,19 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   assert.ok(text.indexOf('依赖组件交付延期') < text.indexOf('模块'), '一句话应在明细表之前');
   assert.ok(!text.includes('●'), '矩阵不应再用 ● 打点');
   assert.ok(text.includes('项目角色'), '矩阵应有项目角色列');
+});
+
+test('清理：自动化测试项目按业务规则归档，不进入活跃项目列表', async () => {
+  // 项目含业务数据时删除接口只会归档（防误删保护），因此这里断言的是归档规则生效
+  const list = await admin.req('/api/projects');
+  const all = list.data.projects || [];
+  const activeAuto = all.filter((p) => p.code.startsWith('AUTO-') && p.status !== 'archived');
+  for (const p of activeAuto) {
+    const res = await admin.req(`/api/projects/${p.id}`, { method: 'DELETE' });
+    assert.equal(res.status, 200, `归档 ${p.code} 应成功`);
+    assert.ok(res.data.archived || res.data.deleted, '含业务数据的项目应转为归档而非物理删除');
+  }
+  const after = await admin.req('/api/projects');
+  const stillActive = (after.data.projects || []).filter((p) => p.code.startsWith('AUTO-') && p.status !== 'archived');
+  assert.equal(stillActive.length, 0, '自动化测试项目不应停留在活跃状态');
 });

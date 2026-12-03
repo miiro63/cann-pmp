@@ -173,6 +173,17 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/**
+ * 负责人展示兜底：历史快照里可能残留用户 UUID（而不是姓名），
+ * 直接印在周报上不可读，统一显示为占位符。
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function personName(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s || UUID_RE.test(s)) return '';
+  return s;
+}
+
 // ---------- 周报内联图表（纯 SVG，避免引入图表服务的额外依赖） ----------
 const CHART_COLORS = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b'];
 
@@ -186,8 +197,11 @@ function dupRisk(report) {
 
 function svgDonut(items, size = 150) {
   const total = items.reduce((a, b) => a + (b.value || 0), 0);
-  const r = 56; const cx = size / 2; const cy = size / 2;
-  if (!total) return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="18"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" fill="#94a3b8">无数据</text></svg>`;
+  // 半径按画布自适应：环外径 = r + stroke/2 必须小于 size/2，否则会被 viewBox 裁掉
+  const stroke = Math.max(10, Math.round(size * 0.12));
+  const r = Math.round(size / 2 - stroke / 2 - 2);
+  const cx = size / 2; const cy = size / 2;
+  if (!total) return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="${stroke}"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" fill="#94a3b8">无数据</text></svg>`;
   let angle = -Math.PI / 2;
   const arcs = items.filter((i) => i.value > 0).map((item, idx) => {
     const frac = item.value / total;
@@ -196,11 +210,13 @@ function svgDonut(items, size = 150) {
     const x1 = cx + r * Math.cos(angle); const y1 = cy + r * Math.sin(angle);
     const x2 = cx + r * Math.cos(a2); const y2 = cy + r * Math.sin(a2);
     angle = a2;
-    return `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${CHART_COLORS[idx % CHART_COLORS.length]}" stroke-width="18" stroke-linecap="butt"/>`;
+    return `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${CHART_COLORS[idx % CHART_COLORS.length]}" stroke-width="${stroke}" stroke-linecap="butt"/>`;
   }).join('');
+  const numSize = Math.max(12, Math.round(size * 0.19));
+  const labelSize = Math.max(7, Math.round(size * 0.085));
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${arcs}
-    <text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">${total}</text>
-    <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="9" fill="#64748b">周期内新增</text></svg>`;
+    <text x="${cx}" y="${cy - 1}" text-anchor="middle" font-size="${numSize}" font-weight="700" fill="#0f172a">${total}</text>
+    <text x="${cx}" y="${cy + numSize * 0.9}" text-anchor="middle" font-size="${labelSize}" fill="#64748b">周期内新增</text></svg>`;
 }
 
 function svgLegend(items) {
@@ -358,9 +374,9 @@ function reportHtml(report, projectName) {
   const period = `${r.period.start} 至 ${r.period.end}`;
   const charts = r.charts || reportCharts(r);
   const riskRows = r.risks.items.map((i) => [i.module, i.title, i.owner, fmtDate(i.plan_date)]);
-  const nextRows = [...r.nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
-    ...r.nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
-    ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)])];
+  const nextRows = [...r.nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+    ...r.nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+    ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)])];
   const trainingRows = [...r.trainings.planned.map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), t.status]),
     ...r.trainings.completed.map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), '完成'])];
   const nextMilestones = (r.milestones || []).filter((m) => m.happen_date >= r.period.start);
@@ -475,11 +491,11 @@ function reportHtml(report, projectName) {
 
     <h2>七、其他详细事项</h2>
     <p class="tiny-note">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</p>
-    ${sectionTable(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, i.owner_name, fmtDate(i.plan_date)]))}
+    ${sectionTable(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
     <p class="tiny-note">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</p>
-    ${sectionTable(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, i.owner_name, fmtDate(i.plan_date)]))}
+    ${sectionTable(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]))}
     <p class="tiny-note">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</p>
-    ${sectionTable(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, i.owner_name, i.customer, fmtDate(i.plan_date)]))}
+    ${sectionTable(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]))}
     <p class="tiny-note">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</p>
     <p class="tiny-note">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</p>
     ${sectionTable(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}
@@ -638,7 +654,7 @@ async function weeklyReportExcel(report) {
       const headRow = ws.addRow([`${t.track}　（${t.items.length} 个节点${t.delay ? ` · ${t.delay} 项延期` : ''}）`]);
       mergeRow(headRow, headRow.getCell(1).value, { font: { bold: true, size: 10.5, color: { argb: 'FF1D4ED8' } }, height: 22, fill: 'FFEFF6FF' });
       table(['节点日期', '节点事项', '状态', '负责人', '备注'],
-        t.items.map((m) => [m.happen_date, m.title, m.status_label || '', m.owner_name || '', m.note || '']));
+        t.items.map((m) => [m.happen_date, m.title, m.status_label || '', personName(m.owner_name), m.note || '']));
     });
   }
 
@@ -646,9 +662,9 @@ async function weeklyReportExcel(report) {
   section('五', '下周工作安排');
   if (manual && manual.next) textBlock(manual.next);
   table(['模块', '事项', '责任人', '计划时间'], [
-    ...nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
-    ...nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
-    ...nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)]),
+    ...nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+    ...nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+    ...nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
   ], '下周暂无计划内事项');
 
   // ---------- 六、数据图表：与大盘同口径 ----------
@@ -706,13 +722,13 @@ async function weeklyReportExcel(report) {
     mergeRow(row, text, { font: { bold: true, size: 10.5, color: { argb: 'FF334155' } }, height: 22, fill: 'FFF7F9FC' });
   };
   subTitle(`需求：新增 ${rq.newList.length} 项，状态变化 ${rq.changedCount} 项，进展 ${rq.progressCount} 条，交付 ${rq.delivered.length} 项，逾期 ${rq.overdue.length} 项`);
-  table(['需求概述', '优先级', '状态', '责任人', '计划交付'], rq.newList.map((i) => [i.title, i.priority, i.status, i.owner_name, fmtDate(i.plan_date)]));
+  table(['需求概述', '优先级', '状态', '责任人', '计划交付'], rq.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]));
   subTitle(`事务：新增 ${tx.newList.length} 项，进展 ${tx.progressCount} 条，关闭 ${tx.closed.length} 项，逾期 ${tx.overdue.length} 项`);
-  table(['事项概述', '优先级', '责任人', '计划完成'], tx.newList.map((i) => [i.title, i.priority, i.owner_name, fmtDate(i.plan_date)]));
+  table(['事项概述', '优先级', '责任人', '计划完成'], tx.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]));
   subTitle(`问题：新增现场 ${is.newField} 项 / 实验室 ${is.newLab} 项，关闭 ${is.closed} 项，高风险 ${is.highRisk.length} 项，挂起 ${is.suspended} 项，逾期 ${is.overdue.length} 项`);
-  table(['高风险问题', '责任人', '客户', '计划解决'], is.highRisk.map((i) => [i.title, i.owner_name, i.customer, fmtDate(i.plan_date)]));
+  table(['高风险问题', '责任人', '客户', '计划解决'], is.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]));
   subTitle(`回溯改进：新增 ${im.newCount} 项，完成 ${im.doneCount} 项，未完成 ${im.unfinished} 项，逾期 ${im.overdue.length} 项`);
-  table(['改进事项', '责任人', '计划完成'], (im.unfinishedList || im.overdue || []).map((i) => [i.title, i.owner_name, fmtDate(i.plan_date)]), '本期无未完成的改进项');
+  table(['改进事项', '责任人', '计划完成'], (im.unfinishedList || im.overdue || []).map((i) => [i.title, personName(i.owner_name), fmtDate(i.plan_date)]), '本期无未完成的改进项');
   const trainRows = new Map();
   tr.completed.forEach((t) => trainRows.set(`${t.title}|${fmtDate(t.train_time)}`, [t.title, t.trainer_name, fmtDate(t.train_time), '已完成']));
   tr.planned.forEach((t) => {

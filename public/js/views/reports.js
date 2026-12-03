@@ -5,6 +5,13 @@
 
   const CHART_COLORS = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be185d', '#0ea5e9', '#64748b'];
 
+  /** 负责人展示兜底：历史快照里可能残留用户 UUID，直接显示不可读，统一置空 */
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function personName(v) {
+    const s = String(v == null ? '' : v).trim();
+    return !s || UUID_RE.test(s) ? '' : s;
+  }
+
   /** 人工风险说明与「一句话」是否重复（忽略空白与标点） */
   function dupRisk(r) {
     const norm = (v) => String(v || '').replace(/[\s。；;，,、.!！？?]/g, '');
@@ -17,9 +24,12 @@
   // 前端预览不引第三方图表库，直接用内联 SVG，保证与 PDF 版式同源
   function svgDonut(items, size) {
     const total = items.reduce((a, b) => a + (b.value || 0), 0);
-    const r = 56; const cx = size / 2; const cy = size / 2;
+    // 半径按画布自适应：环外径 = r + stroke/2 必须小于 size/2，否则会被 viewBox 裁掉
+    const stroke = Math.max(10, Math.round(size * 0.12));
+    const r = Math.round(size / 2 - stroke / 2 - 2);
+    const cx = size / 2; const cy = size / 2;
     if (!total) {
-      return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="18"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" fill="#94a3b8">无数据</text></svg>`;
+      return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="${stroke}"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" fill="#94a3b8">无数据</text></svg>`;
     }
     let angle = -Math.PI / 2;
     const arcs = items.filter((i) => i.value > 0).map((item, idx) => {
@@ -29,11 +39,13 @@
       const x1 = cx + r * Math.cos(angle); const y1 = cy + r * Math.sin(angle);
       const x2 = cx + r * Math.cos(a2); const y2 = cy + r * Math.sin(a2);
       angle = a2;
-      return `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${CHART_COLORS[idx % CHART_COLORS.length]}" stroke-width="18"/>`;
+      return `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${CHART_COLORS[idx % CHART_COLORS.length]}" stroke-width="${stroke}"/>`;
     }).join('');
+    const numSize = Math.max(12, Math.round(size * 0.19));
+    const labelSize = Math.max(7, Math.round(size * 0.085));
     return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${arcs}
-      <text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="17" font-weight="700" fill="#0f172a">${total}</text>
-      <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="9" fill="#64748b">周期内新增</text></svg>`;
+      <text x="${cx}" y="${cy - 1}" text-anchor="middle" font-size="${numSize}" font-weight="700" fill="#0f172a">${total}</text>
+      <text x="${cx}" y="${cy + numSize * 0.9}" text-anchor="middle" font-size="${labelSize}" fill="#64748b">周期内新增</text></svg>`;
   }
 
   function svgLegend(items) {
@@ -83,7 +95,8 @@
       const pts = t.items.map((m, i) => {
         const pos = n <= 1 ? 50 : 6 + (i * 88) / (n - 1);
         const tone = MS_TONE[m.status] || '#94a3b8';
-        return `<div class="tl-pt is-${m.status}" style="left:${pos.toFixed(2)}%">
+        const owner = personName(m.owner_name);
+        return `<div class="tl-pt is-${m.status}" style="left:${pos.toFixed(2)}%" title="${esc(`${m.happen_date} ${m.title}${owner ? `（${owner}）` : ''}`)}">
           <div class="tl-pt-name" title="${esc(m.title)}">${esc(m.title)}</div>
           <i class="tl-pt-dot" style="border-color:${tone};background:${m.status === 'done' ? tone : m.status === 'delay' ? '#fde8e8' : '#fff'}"></i>
           <div class="tl-pt-date">${esc(String(m.happen_date).slice(5))}</div>
@@ -160,9 +173,9 @@
     const milestones = r.milestones || [];
     const nextMilestones = milestones.filter((m) => m.happen_date >= r.period.start);
     const nextRows = [
-      ...r.nextWeek.requirements.map((i) => ['需求', i.title, i.owner_name, fmtDate(i.plan_date)]),
-      ...r.nextWeek.transactions.map((i) => ['事务', i.title, i.owner_name, fmtDate(i.plan_date)]),
-      ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, i.owner_name, fmtDate(i.plan_date)]),
+      ...r.nextWeek.requirements.map((i) => ['需求', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+      ...r.nextWeek.transactions.map((i) => ['事务', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
+      ...r.nextWeek.improvements.map((i) => ['回溯改进', i.title, personName(i.owner_name), fmtDate(i.plan_date)]),
     ];
     const trainingRows = [...r.trainings.planned, ...r.trainings.completed]
       .map((t) => [t.title, t.trainer_name, fmtDate(t.train_time), t.status]);
@@ -214,11 +227,11 @@
 
       <h4>七、其他详细事项</h4>
       <div class="rp-tiny">需求：新增 ${r.requirements.newList.length} 项，状态变化 ${r.requirements.changedCount} 项，新增进展 ${r.requirements.progressCount} 条，交付 ${r.requirements.delivered.length} 项，逾期 ${r.requirements.overdue.length} 项。</div>
-      ${table(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, i.owner_name, fmtDate(i.plan_date)]))}
+      ${table(['需求概述', '优先级', '状态', '责任人', '计划交付'], r.requirements.newList.map((i) => [i.title, i.priority, i.status, personName(i.owner_name), fmtDate(i.plan_date)]))}
       <div class="rp-tiny">事务：新增 ${r.transactions.newList.length} 项，进展更新 ${r.transactions.progressCount} 条，关闭 ${r.transactions.closed.length} 项，逾期 ${r.transactions.overdue.length} 项。</div>
-      ${table(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, i.owner_name, fmtDate(i.plan_date)]))}
+      ${table(['事项概述', '优先级', '责任人', '计划完成'], r.transactions.newList.map((i) => [i.title, i.priority, personName(i.owner_name), fmtDate(i.plan_date)]))}
       <div class="rp-tiny">问题：新增现场问题 ${r.issues.newField} 项，新增实验室问题 ${r.issues.newLab} 项，关闭 ${r.issues.closed} 项，当前高风险 ${r.issues.highRisk.length} 项，挂起 ${r.issues.suspended} 项，逾期 ${r.issues.overdue.length} 项。</div>
-      ${table(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, i.owner_name, i.customer, fmtDate(i.plan_date)]))}
+      ${table(['高风险问题', '责任人', '客户', '计划解决'], r.issues.highRisk.map((i) => [i.title, personName(i.owner_name), i.customer, fmtDate(i.plan_date)]))}
       <div class="rp-tiny">回溯改进：新增 ${r.improvements.newCount} 项，完成 ${r.improvements.doneCount} 项，未完成 ${r.improvements.unfinished} 项，逾期 ${r.improvements.overdue.length} 项。</div>
       <div class="rp-tiny">培训：本期安排 ${r.trainings.planned.length} 场，完成 ${r.trainings.completed.length} 场。</div>
       ${table(['培训主题', '培训人', '培训时间', '状态'], trainingRows)}
@@ -298,8 +311,7 @@
             <input type="date" class="input" id="r-end" style="width:145px;height:32px" value="${def.end}"></div>
         </div>
         <div id="preview-box" style="margin-bottom:12px"></div>
-        <div class="form-grid">
-          <div class="field full"><label>一句话进展（本周总结）<span class="hint">选填，置于周报第二章</span></label><textarea class="textarea" id="r-summary" maxlength="1000" placeholder="一句话概括本周整体进展与关键结论"></textarea></div>
+        <div class="form-grid">          <div class="field full"><label>一句话进展（本周总结）<span class="hint">选填，置于周报第二章</span></label><textarea class="textarea" id="r-summary" maxlength="1000" placeholder="一句话概括本周整体进展与关键结论"></textarea></div>
           <div class="field"><label>关键风险说明</label><textarea class="textarea" id="r-risks" maxlength="800" placeholder="列出当前主要风险与影响"></textarea></div>
           <div class="field"><label>下周工作安排</label><textarea class="textarea" id="r-next" maxlength="800" placeholder="列出下周重点安排"></textarea></div>
         </div>`,
@@ -344,8 +356,10 @@
             previewBox.innerHTML = U.skeletonTable(6);
             try {
               const res = await App.api.post(`/projects/${pid}/reports/preview`, p);
+              // 加 report-preview 让内容在框内滚动，避免弹窗被整份周报拉长
+              previewBox.className = 'report-preview';
               previewBox.innerHTML = previewHtml(res.report);
-            } catch (e) { previewBox.innerHTML = `<div class="auth-alert">${esc(e.message)}</div>`; }
+            } catch (e) { previewBox.className = ''; previewBox.innerHTML = `<div class="auth-alert">${esc(e.message)}</div>`; }
           };
           const save = async (download) => {
             const p = payload();

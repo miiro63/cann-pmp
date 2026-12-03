@@ -9,6 +9,7 @@
     "seed": "node --experimental-sqlite server/seed.js",
     "seed:force": "node --experimental-sqlite server/seed.js --force",
     "test": "node --test tests/*.test.js",
+    "clean:test-data": "node --experimental-sqlite scripts/clean-test-data.js",
     "doctor": "node --experimental-sqlite scripts/doctor.js"
   },
   "keywords": [],

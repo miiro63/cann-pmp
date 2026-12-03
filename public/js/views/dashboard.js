@@ -426,7 +426,7 @@
       legend: { bottom: 0, itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 10, color: '#64748b' } },
       grid: { left: 6, right: 12, top: 12, bottom: 44, containLabel: true },
       xAxis: { type: 'category', data: categories, axisLine: { lineStyle: { color: '#e5eaf2' } }, axisTick: { show: false }, axisLabel: { color: '#64748b', fontSize: 10.5 } },
-      yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
       series,
     });
 
@@ -461,7 +461,7 @@
       legend: { bottom: 0, itemWidth: 9, itemHeight: 9, textStyle: { fontSize: 10.5, color: '#64748b' } },
       grid: { left: 6, right: 14, top: 14, bottom: 40, containLabel: true },
       xAxis: { type: 'category', boundaryGap: false, data: data.trend.map((t) => t.week), axisLine: { lineStyle: { color: '#e5eaf2' } }, axisTick: { show: false }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
-      yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
       series: [
         { name: '新增需求', type: 'line', smooth: true, symbolSize: 4, data: data.trend.map((t) => t.newReq), itemStyle: { color: '#1d4ed8' }, areaStyle: { color: 'rgba(29,78,216,.08)' } },
         { name: '交付需求', type: 'line', smooth: true, symbolSize: 4, data: data.trend.map((t) => t.doneReq), itemStyle: { color: '#0d9488' } },
@@ -476,7 +476,7 @@
       legend: { bottom: 0, itemWidth: 9, itemHeight: 9, textStyle: { fontSize: 10, color: '#64748b' } },
       grid: { left: 6, right: 16, top: 8, bottom: 40, containLabel: true },
       xAxis: { type: 'category', data: wl.map((w) => w.name), axisLine: { lineStyle: { color: '#e5eaf2' } }, axisTick: { show: false }, axisLabel: { color: '#64748b', fontSize: 10.5 } },
-      yAxis: { type: 'value', splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
       series: [
         { name: '未完成', type: 'bar', stack: 'x', barWidth: 16, data: wl.map((w) => w.total - w.done), itemStyle: { color: '#bfdbfe', borderRadius: [0, 0, 0, 0] } },
         { name: '已完成', type: 'bar', stack: 'x', data: wl.map((w) => w.done), itemStyle: { color: '#1d4ed8', borderRadius: [3, 3, 0, 0] } },

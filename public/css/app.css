@@ -28,7 +28,10 @@
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; overflow-x: hidden; }
+html { height: 100%; }
+/* body 用 min-height 而非 height：内容超长时让文档本身撑开，
+   滚动条归属 documentElement，window.scrollTo / scrollHeight 才正常 */
+body { min-height: 100%; overflow-x: hidden; }
 body {
   margin: 0;
   font-family: var(--font);
