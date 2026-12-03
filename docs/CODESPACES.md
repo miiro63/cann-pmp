@@ -74,6 +74,29 @@ npm start
 
 ## 常见问题
 
+### 创建 / 重建容器失败，VS Code 提示「recovery mode」
+
+先看日志里的这行，它才是真正原因（`Codespaces: View Creation Log`）：
+
+```
+sudo: pip3: command not found
+Error: Command failed: ... && sudo pip3 install --break-system-packages weasyprint
+onCreateCommand from devcontainer.json failed with exit code 1
+```
+
+原因是 Python feature 把解释器装到 `/usr/local/python/3.12.16/bin`，这个目录**不在 sudo 的 `secure_path` 里**，所以 `sudo pip3` 找不到命令——`onCreateCommand` 一失败，整个容器创建就被判定失败，进入 recovery 模式。
+
+**已经修复**：`onCreateCommand` 改为执行 `scripts/setup-pdf.sh`，脚本会自己定位 python 并调用 `python -m pip`，且**任何一步失败都不中断创建**（缺依赖只会让周报 PDF 不可用，`npm run doctor` 会提示）。
+
+救出当前这个 recovery 状态的 Codespace：
+
+1. 命令面板（`Ctrl/Cmd + Shift + P`）→ **Codespaces: Rebuild Container**
+2. 重建会重新拉取仓库里的最新 `.devcontainer`，走修好的脚本
+
+> 重建前如果想保住数据，先备份 `data/`：容器恢复后 `cp -r data data-backup`。当前 `postCreateCommand` 已是幂等的 `npm run seed`，已有数据不会被清空。
+
+如果账号下这个 Codespace 一直重建失败，最省事的办法是删掉它、重新从仓库 **Code → Codespaces → Create codespace on main** 新建一个——新仓库的 devcontainer 已经是修好的配置。
+
 ### 终端里 `npm`、`apt-get`、`ll` 全都 command not found
 
 典型是容器的 `PATH` 没加载（常见于休眠恢复、重建后新开的终端）。先临时恢复 PATH：
