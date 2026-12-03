@@ -443,30 +443,107 @@ function softDelete(module, project, record, user) {
   resolveAlerts(module, record.id);
 }
 
+// 导出列：覆盖全部业务字段（而非列表页展示列）。顺序按「标识 → 状态 → 人员 → 时间 → 内容 → 链接 → 审计」组织。
+const EXPORT_COLUMNS = {
+  requirements: [
+    ['title', '需求概述'],
+    ['description', '详细描述'],
+    ['status', '状态'],
+    ['priority', '优先级'],
+    ['progress', '当前进展'],
+    ['component', '责任组件'],
+    ['jdc_url', 'JDC 链接'],
+    ['se_name', '需求分析 SE'],
+    ['se_emp_no', 'SE 工号'],
+    ['owner_name', '当前责任人'],
+    ['owner_emp_no', '责任人工号'],
+    ['plan_date', '计划交付时间'],
+    ['created_at', '提出时间'],
+    ['updated_at', '最后更新时间'],
+    ['submitter_name', '提交人'],
+    ['submitter_emp_no', '提交人工号'],
+    ['last_modified_by', '最后操作人'],
+  ],
+  transactions: [
+    ['title', '事项概述'],
+    ['detail', '事项详情'],
+    ['status', '状态'],
+    ['priority', '优先级'],
+    ['progress', '当前进展'],
+    ['conclusion', '结论'],
+    ['component', '责任组件'],
+    ['lab_owner_name', '实验室责任人'],
+    ['lab_owner_emp_no', '实验室责任人工号'],
+    ['site_tracker_name', '现场跟踪人'],
+    ['site_tracker_emp_no', '现场跟踪人工号'],
+    ['plan_date', '计划完成时间'],
+    ['created_at', '提出时间'],
+    ['updated_at', '最后更新时间'],
+    ['submitter_name', '提交人'],
+    ['submitter_emp_no', '提交人工号'],
+    ['last_modified_by', '最后操作人'],
+  ],
+  issues: [
+    ['category_label', '问题分类'],
+    ['customer', '客户'],
+    ['title', '问题概述'],
+    ['description', '详细描述'],
+    ['dts_no', 'DTS 单号'],
+    ['issue_url', '问题链接'],
+    ['status', '状态'],
+    ['risk', '风险等级'],
+    ['component', '责任组件'],
+    ['owner_name', '责任人'],
+    ['owner_emp_no', '责任人工号'],
+    ['device_type', '设备型号'],
+    ['version', '版本'],
+    ['occurred_date', '问题发生日期'],
+    ['plan_date', '计划解决时间'],
+    ['actual_date', '实际解决时间'],
+    ['root_cause', '问题根因'],
+    ['created_at', '创建时间'],
+    ['updated_at', '最后更新时间'],
+    ['submitter_name', '提交人'],
+    ['submitter_emp_no', '提交人工号'],
+    ['last_modified_by', '最后操作人'],
+  ],
+  improvements: [
+    ['customer', '客户'],
+    ['category', '类别'],
+    ['title', '概述'],
+    ['description', '详细描述'],
+    ['occurred_at', '发生时间'],
+    ['expected_goal', '预期目标'],
+    ['miss_reason', '差距原因'],
+    ['improvement_plan', '改进措施'],
+    ['status', '状态'],
+    ['owner_name', '责任人'],
+    ['owner_emp_no', '责任人工号'],
+    ['plan_date', '计划完成时间'],
+    ['created_at', '提交时间'],
+    ['updated_at', '最后更新时间'],
+    ['submitter_name', '提交人'],
+    ['submitter_emp_no', '提交人工号'],
+    ['last_modified_by', '最后操作人'],
+  ],
+  trainings: [
+    ['title', '培训主题'],
+    ['trainer_name', '培训人'],
+    ['trainer_emp_no', '培训人工号'],
+    ['train_time', '培训时间'],
+    ['status', '状态'],
+    ['material_url', '材料链接'],
+    ['video_url', '录屏链接'],
+    ['created_at', '创建时间'],
+    ['updated_at', '最后更新时间'],
+    ['submitter_name', '提交人'],
+    ['submitter_emp_no', '提交人工号'],
+    ['last_modified_by', '最后操作人'],
+  ],
+};
+
 function exportColumns(module) {
-  const base = {
-    requirements: [
-      ['title', '需求概述'], ['status', '状态'], ['priority', '优先级'], ['owner_name', '当前责任人'], ['owner_emp_no', '责任人工号'],
-      ['se_name', '需求分析SE'], ['component', '责任组件'], ['plan_date', '计划交付时间'], ['created_at', '提出时间'], ['submitter_name', '提交人'],
-    ],
-    transactions: [
-      ['title', '事项概述'], ['status', '状态'], ['priority', '优先级'], ['lab_owner_name', '实验室责任人'], ['site_tracker_name', '现场跟踪人'],
-      ['component', '责任组件'], ['plan_date', '计划完成时间'], ['created_at', '提出时间'], ['submitter_name', '提交人'],
-    ],
-    issues: [
-      ['title', '问题概述'], ['category_label', '问题分类'], ['customer', '客户'], ['dts_no', 'DTS单号'], ['status', '状态'], ['risk', '风险等级'],
-      ['component', '责任组件'], ['owner_name', '责任人'], ['occurred_date', '问题发生日期'], ['plan_date', '计划解决时间'], ['submitter_name', '提交人'],
-    ],
-    improvements: [
-      ['title', '概述'], ['customer', '客户'], ['category', '类别'], ['owner_name', '责任人'], ['status', '状态'],
-      ['plan_date', '计划完成时间'], ['created_at', '提交时间'], ['submitter_name', '提交人'],
-    ],
-    trainings: [
-      ['title', '培训主题'], ['trainer_name', '培训人'], ['train_time', '培训时间'], ['status', '状态'],
-      ['material_url', '材料链接'], ['video_url', '录屏链接'], ['submitter_name', '提交人'],
-    ],
-  };
-  return base[module];
+  return EXPORT_COLUMNS[module] || [];
 }
 
 module.exports = {

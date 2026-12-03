@@ -19,19 +19,47 @@ function fmtDate(iso) {
   return fmtDateTime(iso).slice(0, 10);
 }
 
+// 任何以 _date / _at / _time 结尾的字段都按北京时间格式化，避免新增字段时漏改。
+const DATE_KEY = /(_date|_at|_time)$/;
+
 function rowValues(module, item, columns) {
   return columns.map(([key]) => {
     if (key === 'category_label') return item.category === 'lab' ? '实验室问题' : '现场问题';
     const val = item[key];
-    if (['plan_date', 'created_at', 'updated_at', 'occurred_date', 'occurred_at', 'train_time', 'actual_date'].includes(key)) return fmtDateTime(val);
+    if (DATE_KEY.test(key)) return fmtDateTime(val);
     return val === null || val === undefined ? '' : val;
   });
+}
+
+// requirements / transactions 有独立的进展历史表，导出时作为第二张表附上。
+const PROGRESS_TABLE = {
+  requirements: { table: 'requirement_progress', fk: 'requirement_id' },
+  transactions: { table: 'transaction_progress', fk: 'transaction_id' },
+};
+
+function progressSheetData(module, items) {
+  const conf = PROGRESS_TABLE[module];
+  if (!conf || !items.length) return null;
+  const titleOf = new Map(items.map((i) => [i.id, i.title]));
+  // 分段查询，避免记录数超过 SQLite 绑定变量上限（默认 999）
+  const rows = [];
+  for (let i = 0; i < items.length; i += 400) {
+    const ids = items.slice(i, i + 400).map((it) => it.id);
+    const ph = ids.map(() => '?').join(',');
+    rows.push(...db.prepare(
+      `SELECT ${conf.fk} AS record_id, content, user_name, user_emp_no, created_at
+       FROM ${conf.table} WHERE ${conf.fk} IN (${ph}) ORDER BY created_at ASC`
+    ).all(...ids));
+  }
+  if (!rows.length) return null;
+  rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  return rows.map((r) => [titleOf.get(r.record_id) || '', fmtDateTime(r.created_at), r.content || '', r.user_name || '', r.user_emp_no || '']);
 }
 
 async function exportExcel(module, items, projectName, label) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'CANN 项目管理平台';
-  const ws = wb.addWorksheet(label.slice(0, 28), { views: [{ state: 'frozen', ySplit: 1 }] });
+  const ws = wb.addWorksheet(label.slice(0, 28), { views: [{ state: 'frozen', ySplit: 2 }] });
   const columns = exportColumns(module);
   ws.mergeCells(1, 1, 1, columns.length);
   const titleCell = ws.getCell(1, 1);
@@ -64,6 +92,37 @@ async function exportExcel(module, items, projectName, label) {
     ws.getColumn(i + 1).width = Math.min(46, Math.max(10, maxLen + 2));
   });
   ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: columns.length } };
+
+  // 进展历史作为独立工作表，保证「全量导出」也包含过程记录
+  const progRows = progressSheetData(module, items);
+  if (progRows) {
+    const ps = wb.addWorksheet('进展记录', { views: [{ state: 'frozen', ySplit: 2 }] });
+    ps.mergeCells(1, 1, 1, 5);
+    const pt = ps.getCell(1, 1);
+    pt.value = `${projectName} · ${label}进展记录（${progRows.length} 条）`;
+    pt.font = { bold: true, size: 13, color: { argb: 'FF1E293B' } };
+    ps.getRow(1).height = 24;
+    const pHead = ps.addRow(['所属记录', '时间', '进展内容', '记录人', '记录人工号']);
+    pHead.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+    pHead.alignment = { vertical: 'middle', horizontal: 'center' };
+    pHead.height = 22;
+    pHead.eachCell((cell) => {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D4ED8' } };
+      cell.border = { top: { style: 'thin', color: { argb: 'FFCBD5E1' } }, left: { style: 'thin', color: { argb: 'FFCBD5E1' } }, bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } }, right: { style: 'thin', color: { argb: 'FFCBD5E1' } } };
+    });
+    progRows.forEach((r, idx) => {
+      const row = ps.addRow(r);
+      row.height = 20;
+      row.alignment = { vertical: 'middle', wrapText: true };
+      row.eachCell((cell) => {
+        cell.border = { top: { style: 'thin', color: { argb: 'FFE2E8F0' } }, left: { style: 'thin', color: { argb: 'FFE2E8F0' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FFE2E8F0' } } };
+        if (idx % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      });
+    });
+    [34, 18, 60, 12, 12].forEach((w, i) => { ps.getColumn(i + 1).width = w; });
+    ps.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: 5 } };
+  }
+
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
