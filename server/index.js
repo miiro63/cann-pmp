@@ -69,6 +69,16 @@ app.use((err, req, res, _next) => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`CANN PMP server running at http://0.0.0.0:${PORT}`);
+  try {
+    const users = db.prepare("SELECT COUNT(*) c FROM users WHERE status='active'").get().c;
+    if (users === 0) {
+      console.warn('[warn] 数据库中没有可用账号，登录会一直提示「密码错误」。请执行：npm run seed');
+    } else {
+      console.log(`[db] 可用账号 ${users} 个`);
+    }
+  } catch (e) {
+    console.warn('[warn] 数据库尚未建表，请执行：npm run seed');
+  }
 });
 
 // 定时任务：每日预警扫描（幂等，同一业务记录同一天只生成一次）

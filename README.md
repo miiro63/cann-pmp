@@ -61,6 +61,12 @@ npm start           # http://localhost:3000
 npm run seed:force
 ```
 
+登录提示「用户名或密码错误」时，先跑环境自检，它会直接指出是数据库为空、依赖缺失还是密码不匹配：
+
+```bash
+npm run doctor
+```
+
 ### 演示账号（密码均为 `Cann@2024`）
 
 | 角色 | 用户名 | 姓名 / 工号 | 数据范围 |

@@ -40,6 +40,10 @@ router.post('/auth/login', (req, res) => {
   if (!auth.checkLoginRate(key)) return res.status(429).json({ error: '登录尝试过于频繁，请稍后再试' });
   const user = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username || '').trim());
   if (!user || !auth.verifyPassword(String(password || ''), user.password_hash)) {
+    // 常见误判：容器/新机器上数据库为空，此时任何账号都是「密码错误」，直接给出可操作的提示
+    if (!user && db.prepare('SELECT COUNT(*) c FROM users').get().c === 0) {
+      return res.status(503).json({ error: '系统尚未初始化：数据库中没有任何账号，请先在终端执行 npm run seed', code: 'EMPTY_DB' });
+    }
     auth.writeAudit({ action: 'login', user_name: String(username || ''), description: '登录失败：用户名或密码错误', result: 'fail', ip: req.ip });
     return res.status(401).json({ error: '用户名或密码错误' });
   }

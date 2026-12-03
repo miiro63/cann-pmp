@@ -37,7 +37,12 @@
           <form class="auth-form" id="auth-form">
             ${mode === 'login' ? `
               <div class="field"><label>用户名</label><input class="input" name="username" id="login-username" value="${esc(prefill)}" placeholder="请输入用户名" autocomplete="username" required></div>
-              <div class="field"><label>密码</label><input class="input" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required></div>
+              <div class="field"><label>密码</label>
+                <div class="pass-wrap">
+                  <input class="input" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+                  <button type="button" class="pass-eye" data-pass-toggle title="显示密码" aria-label="显示密码">${icon('eye')}</button>
+                </div>
+              </div>
               <button class="btn btn-primary btn-block" type="submit" style="margin-top:8px">登录</button>
             ` : `
               <div class="field"><label>用户名<span class="hint">3-10 位字母、数字或下划线</span></label><input class="input" name="username" placeholder="如 zhangsan" maxlength="10" minlength="3" required></div>
@@ -46,7 +51,12 @@
                 <div class="field"><label>工号</label><input class="input" name="emp_no" placeholder="如 00123321" required></div>
               </div>
               <div class="field"><label>部门</label><input class="input" name="department" placeholder="所属部门" required></div>
-              <div class="field"><label>密码<span class="hint">至少 8 位</span></label><input class="input" name="password" type="password" placeholder="设置登录密码" autocomplete="new-password" required></div>
+              <div class="field"><label>密码<span class="hint">至少 8 位</span></label>
+                <div class="pass-wrap">
+                  <input class="input" name="password" type="password" placeholder="设置登录密码" autocomplete="new-password" required>
+                  <button type="button" class="pass-eye" data-pass-toggle title="显示密码" aria-label="显示密码">${icon('eye')}</button>
+                </div>
+              </div>
               <button class="btn btn-primary btn-block" type="submit" style="margin-top:8px">提交注册申请</button>
               <div class="auth-note">注册后状态为待审批，管理员审批通过后方可登录。</div>
             `}
@@ -57,6 +67,18 @@
 
     root.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.onclick = () => renderLogin(root, btn.dataset.mode, mode === 'login' ? root.querySelector('#login-username')?.value || '' : '');
+    });
+
+    root.querySelectorAll('[data-pass-toggle]').forEach((btn) => {
+      btn.onclick = () => {
+        const input = btn.parentElement.querySelector('input');
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.classList.toggle('on', show);
+        btn.title = show ? '隐藏密码' : '显示密码';
+        btn.setAttribute('aria-label', btn.title);
+        input.focus();
+      };
     });
 
     const errorBox = root.querySelector('#auth-error');
