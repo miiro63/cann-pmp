@@ -10,6 +10,7 @@
     create: '新增记录', update: '修改记录', delete: '删除记录', progress: '提交进展', export: '导出数据',
     report_generate: '生成周报', report_download: '下载周报', login: '登录', logout: '登出', register: '注册',
     password: '修改密码', user_approve: '审批通过', user_reject: '拒绝注册', user_toggle: '启停账号', role_change: '调整角色',
+    user_create: '新增用户', user_profile: '修改用户资料',
     project_create: '创建项目', project_update: '修改项目', project_archive: '归档项目', project_restore: '恢复项目',
     project_delete: '删除项目', member_add: '添加成员', member_remove: '移除成员', member_perm: '配置成员权限',
     application_submit: '提交项目申请', application_approve: '通过项目申请', application_reject: '拒绝项目申请',
@@ -24,9 +25,11 @@
   // ---------------- 用户管理 ----------------
   async function users(root) {
     const state = App.state.userAdmin || (App.state.userAdmin = { status: '', keyword: '', page: 1 });
+    const isSuper = App.state.user.role === 'super_admin';
     root.innerHTML = `<div class="page">
       <div class="page-head">
         <div class="ph-main"><div class="crumb">系统管理</div><h1>用户管理与审批</h1><p>审批注册申请、启停账号并配置系统角色，所有操作均记录审计日志</p></div>
+        <div class="ph-actions">${isSuper ? `<button class="btn btn-primary" id="user-create">${icon('plus')}新增用户</button>` : ''}</div>
       </div>
       <div class="card">
         <div class="toolbar">
@@ -46,6 +49,55 @@
     const kw = root.querySelector('#user-kw');
     kw.oninput = U.debounce(() => { state.keyword = kw.value.trim(); load(); }, 350);
     root.querySelector('#user-status').onchange = (e) => { state.status = e.target.value; load(); };
+
+    const createBtn = root.querySelector('#user-create');
+    if (createBtn) createBtn.onclick = () => {
+      U.modal({
+        title: '新增用户', sub: '超级管理员直接开通，无需注册审批，创建后账号立即可登录',
+        body: `<div class="form-grid">
+            <div class="field"><label>用户名<span class="req">*</span></label><input class="input" id="nu-username" maxlength="10" placeholder="3-10 位字母、数字或下划线" autocomplete="off"></div>
+            <div class="field"><label>密码<span class="req">*</span></label><input class="input" id="nu-password" type="password" placeholder="至少 8 位" autocomplete="new-password"></div>
+            <div class="field"><label>姓名<span class="req">*</span></label><input class="input" id="nu-name" maxlength="32" placeholder="真实姓名"></div>
+            <div class="field"><label>工号<span class="req">*</span></label><input class="input" id="nu-emp" maxlength="20" placeholder="2-20 位字母、数字或短横线"></div>
+            <div class="field"><label>部门<span class="req">*</span></label><input class="input" id="nu-dept" maxlength="64" placeholder="如：计算产品部"></div>
+            <div class="field"><label>系统角色</label><select class="select" id="nu-role">
+              <option value="user" selected>普通用户</option>
+              <option value="project_admin">项目管理员</option>
+              <option value="admin">管理员</option>
+            </select></div>
+          </div>
+          <div class="small muted mt8">账号创建后状态为「已启用」，可直接登录；如需限制其可见项目，请在对应项目的「成员与权限」里添加。</div>`,
+        footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">创建并启用</button>',
+        onMount: (node, close) => {
+          node.querySelector('[data-x="close"]').onclick = close;
+          node.querySelector('[data-x="ok"]').onclick = async () => {
+            const payload = {
+              username: node.querySelector('#nu-username').value.trim(),
+              password: node.querySelector('#nu-password').value,
+              name: node.querySelector('#nu-name').value.trim(),
+              emp_no: node.querySelector('#nu-emp').value.trim(),
+              department: node.querySelector('#nu-dept').value.trim(),
+              role: node.querySelector('#nu-role').value,
+            };
+            if (!payload.username) return U.toast('请填写用户名', 'error');
+            if (payload.password.length < 8) return U.toast('密码至少 8 位', 'error');
+            if (!payload.name) return U.toast('请填写姓名', 'error');
+            if (!payload.emp_no) return U.toast('请填写工号', 'error');
+            if (!payload.department) return U.toast('请填写部门', 'error');
+            try {
+              await App.api.post('/admin/users', payload);
+              U.toast(`已创建用户 ${payload.name}（${payload.emp_no}），账号已启用`);
+              close();
+              // 新账号不在当前筛选结果里时清掉筛选，避免「创建成功但列表看不到」
+              state.status = ''; state.keyword = '';
+              const sel = root.querySelector('#user-status'); if (sel) sel.value = '';
+              kw.value = '';
+              load();
+            } catch (e) { U.toast(e.message, 'error'); }
+          };
+        },
+      });
+    };
 
     async function load() {
       const box = root.querySelector('#user-table');
@@ -263,8 +315,10 @@
   }
 
   // ---------------- 项目设置 ----------------
-  async function settings(root) {
-    const tab = App.state.settingsTab || 'info';
+  // opts.tab：由路由显式指定的页签（项目人员页复用本渲染逻辑）。未指定时用 App.state.settingsTab，
+  // 该状态只在页内切换时写入，路由进入时会被重置为第一个页签，避免「从项目人员进来还停在人员名册」。
+  async function settings(root, opts) {
+    const tab = (opts && opts.tab) || App.state.settingsTab || 'info';
     const pid = App.state.projectId;
     const project = App.state.project;
     const access = App.state.access || {};
@@ -758,10 +812,10 @@
 
   App.views = App.views || {};
   App.views.users = users;
-  // 独立的项目人员名册页：复用设置页里的渲染逻辑，保证两处口径一致
+  // 独立的项目人员名册页：复用设置页里的渲染逻辑，保证两处口径一致。
+  // 显式传 tab，不写 App.state.settingsTab——否则从本页回到「项目设置」会停在名册而不是第一个页签。
   async function people(root) {
-    App.state.settingsTab = 'people';
-    return settings(root);
+    return settings(root, { tab: 'people' });
   }
   App.views.people = people;
   App.views.audit = audit;

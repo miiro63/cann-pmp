@@ -388,7 +388,11 @@
     U.$$('.search-pop').forEach((d) => d.remove());
 
     if (App.MODULES[key]) await App.views.list(root, App.MODULES[key], { category: params.category, status: params.status, filters: params.owner ? { owner_emp_no: params.owner } : null });
-    else await view()(root, params);
+    else {
+      // 从路由进入「项目设置」一律落在第一个页签（项目信息），页内切换才记住上次页签
+      if (key === 'settings') App.state.settingsTab = 'info';
+      await view()(root, params);
+    }
     window.scrollTo({ top: 0 });
   };
 

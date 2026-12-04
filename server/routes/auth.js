@@ -114,6 +114,45 @@ router.get('/admin/users', auth.requireAuth, auth.requireRole('super_admin', 'ad
   res.json({ users: rows, pending });
 });
 
+// 超级管理员直接新增用户：无需注册审批，创建即启用（status='active'）
+router.post('/admin/users', auth.requireAuth, auth.requireRole('super_admin'), (req, res) => {
+  const { username, password, name, emp_no, department, role } = req.body || {};
+  const err = auth.validateRegistration({ username, password, name, emp_no, department });
+  if (err) return res.status(400).json({ error: err });
+
+  const uname = String(username).trim();
+  const emp = String(emp_no).trim();
+  if (db.prepare('SELECT id FROM users WHERE username = ?').get(uname)) return res.status(409).json({ error: '用户名已被占用' });
+  const dup = db.prepare('SELECT name FROM users WHERE emp_no = ?').get(emp);
+  if (dup) return res.status(409).json({ error: `工号 ${emp} 已被「${dup.name}」占用` });
+
+  // 角色可选，默认普通用户；不允许直接创建超级管理员
+  const nextRole = ['user', 'project_admin', 'admin'].includes(role) ? role : 'user';
+  const id = uid();
+  const ts = nowISO();
+  db.prepare(`INSERT INTO users (id,username,password_hash,name,emp_no,department,role,status,approved_by,approved_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,'active',?,?,?,?)`).run(
+    id, uname, auth.hashPassword(String(password)), String(name).trim(), emp, String(department).trim(),
+    nextRole, req.user.id, ts, ts, ts
+  );
+
+  const ROLE_TEXT = { admin: '管理员', project_admin: '项目管理员', user: '普通用户' };
+  sendNotification({
+    userId: id, projectId: null, type: 'permission', title: '账号已开通',
+    content: `管理员已为您开通账号「${uname}」，可直接登录 CANN 项目管理平台。`, dedupeKey: `user_create:${id}`,
+  });
+  auth.writeAudit({
+    user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'user_create', module: 'users', record_id: id,
+    description: `新增用户 ${String(name).trim()}（${emp}，@${uname}），角色 ${ROLE_TEXT[nextRole]}，无需审批直接启用`,
+    after_data: { username: uname, name: String(name).trim(), emp_no: emp, department: String(department).trim(), role: nextRole, status: 'active' },
+    ip: req.ip,
+  });
+  res.status(201).json({
+    ok: true,
+    user: { id, username: uname, name: String(name).trim(), emp_no: emp, department: String(department).trim(), role: nextRole, status: 'active' },
+  });
+});
+
 router.post('/admin/users/:id/approve', auth.requireAuth, auth.requireRole('super_admin', 'admin'), (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ error: '用户不存在' });

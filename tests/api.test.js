@@ -355,6 +355,62 @@ test('超级管理员可以修改用户姓名、工号与部门，工号冲突�
   });
 });
 
+test('超级管理员可直接新增用户：无需审批立即启用，非超管与非法入参被拒绝', async () => {
+  const suffix = String(Date.now()).slice(-6);
+  const uname = `a${suffix}`; // 用户名上限 10 位，留出拼接后缀的余量
+  const emp = `AUTO-${suffix}`;
+
+  // 非超管（管理员）不能直接新增
+  const mgr = new Client();
+  await mgr.login('lihan', 'Cann@2024');
+  let res = await mgr.req('/api/admin/users', {
+    method: 'POST', body: { username: uname, password: 'Cann@2024', name: '自动化新增', emp_no: emp, department: '测试部' },
+  });
+  assert.equal(res.status, 403);
+
+  // 密码过短
+  res = await admin.req('/api/admin/users', {
+    method: 'POST', body: { username: uname, password: '123', name: '自动化新增', emp_no: emp, department: '测试部' },
+  });
+  assert.equal(res.status, 400);
+
+  // 正常创建：直接 active，可登录
+  res = await admin.req('/api/admin/users', {
+    method: 'POST', body: { username: uname, password: 'Cann@2024', name: '自动化新增', emp_no: emp, department: '测试部', role: 'project_admin' },
+  });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  assert.equal(res.data.user.status, 'active');
+  assert.equal(res.data.user.role, 'project_admin');
+
+  const created = new Client();
+  const login = await created.login(uname, 'Cann@2024');
+  assert.equal(login.status, 200, '新建账号应无需审批即可登录');
+  assert.equal(login.data.user.emp_no, emp);
+
+  // 用户名与工号唯一
+  res = await admin.req('/api/admin/users', {
+    method: 'POST', body: { username: uname, password: 'Cann@2024', name: '重复', emp_no: `${emp}-B`, department: '测试部' },
+  });
+  assert.equal(res.status, 409);
+  res = await admin.req('/api/admin/users', {
+    method: 'POST', body: { username: `${uname}b`, password: 'Cann@2024', name: '重复', emp_no: emp, department: '测试部' },
+  });
+  assert.equal(res.status, 409);
+
+  // 不允许直接创建超级管理员：传入非法角色时回落为普通用户
+  res = await admin.req('/api/admin/users', {
+    method: 'POST', body: { username: `${uname}c`, password: 'Cann@2024', name: '越权', emp_no: `${emp}-C`, department: '测试部', role: 'super_admin' },
+  });
+  assert.equal(res.status, 201);
+  assert.equal(res.data.user.role, 'user');
+
+  // 清理：先禁用，避免测试账号可登录；物理删除由 npm run clean:test-data 按工号 AUTO- 前缀统一处理
+  const list = await admin.req(`/api/admin/users?keyword=${uname}`);
+  for (const u of list.data.users) {
+    if (u.status === 'active') await admin.req(`/api/admin/users/${u.id}/toggle`, { method: 'POST' });
+  }
+});
+
 test('项目目标仅超管/管理员/项目管理员可编辑，且项目管理员限本项目', async () => {
   const pa = new Client();
   await pa.login('sunqian', 'Cann@2024');
