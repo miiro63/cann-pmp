@@ -465,7 +465,29 @@
     // 图例按业务逐行渲染在图表下方，说明每条柱子属于哪种业务、各状态多少
     const sc = data.statusChart || { categories: [], series: [], groups: [] };
     chart(body.querySelector('#chart-status'), {
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      // 悬停只列出「当前这根柱子所属业务」自己的状态；series 是跨业务合并的状态集合，
+      // 直接用默认 axis tooltip 会把其他业务的状态（多为 0）一起带出来
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: '#fff',
+        borderColor: '#d8dee9',
+        borderWidth: 1,
+        padding: [8, 10],
+        textStyle: { color: '#1f2937', fontSize: 12 },
+        extraCssText: 'border-radius:6px;box-shadow:0 2px 6px rgba(15,23,42,.08),0 12px 28px -10px rgba(15,23,42,.28);',
+        formatter: (params) => {
+          const list = Array.isArray(params) ? params : [params];
+          const g = sc.groups[list.length ? list[0].dataIndex : -1];
+          if (!g) return '';
+          const rows = g.items.map((i) => `<div style="display:flex;align-items:center;gap:8px;line-height:21px">
+            <i style="width:9px;height:9px;border-radius:2px;background:${i.color};flex:0 0 auto"></i>
+            <span style="flex:1">${esc(i.name)}</span><b style="font-weight:600">${i.value}</b></div>`).join('');
+          const total = `<div style="display:flex;align-items:center;gap:8px;line-height:21px;margin-top:4px;padding-top:4px;border-top:1px solid #e5eaf2">
+            <i style="width:9px;flex:0 0 auto"></i><span style="flex:1">合计</span><b style="font-weight:600">${g.total}</b></div>`;
+          return `<div style="font-weight:600;margin-bottom:2px">${esc(g.label)}</div>${rows}${total}`;
+        },
+      },
       grid: { left: 6, right: 12, top: 14, bottom: 6, containLabel: true },
       xAxis: { type: 'category', data: sc.categories, axisLine: { lineStyle: { color: '#e5eaf2' } }, axisTick: { show: false }, axisLabel: { color: '#64748b', fontSize: 10.5 } },
       yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef2f8' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
