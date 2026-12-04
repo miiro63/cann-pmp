@@ -164,6 +164,148 @@ function deleteMilestone(projectId, milestoneId) {
   return { ok: true };
 }
 
+// ---------- 项目人员名册（姓名 / 工号 / 角色，不是系统账号） ----------
+const PERSON_ROLES = ['项目经理', '技术负责人', '需求分析', '开发', '测试', '测试经理', '解决方案', '质量', '其他'];
+
+function listPeople(projectId) {
+  return db.prepare(`SELECT p.*, u.username AS linked_username
+    FROM project_people p LEFT JOIN users u ON u.id = p.user_id
+    WHERE p.project_id=? ORDER BY p.sort_order ASC, p.name ASC`).all(projectId);
+}
+
+/** 按工号取项目人员（导入与人员下拉共用） */
+function personByEmp(projectId, empNo) {
+  const emp = String(empNo || '').trim();
+  if (!emp) return null;
+  return db.prepare('SELECT * FROM project_people WHERE project_id=? AND emp_no=?').get(projectId, emp);
+}
+
+/** 新增或更新（按工号唯一）一个项目人员，返回 { person, created } */
+function upsertPerson(projectId, { name, emp_no, role_label }, sortOrder = 0) {
+  const emp = String(emp_no || '').trim();
+  const nm = String(name || '').trim();
+  if (!emp) return { error: '工号不能为空' };
+  if (!nm) return { error: '姓名不能为空' };
+  const ts = nowISO();
+  const user = db.prepare("SELECT id, name FROM users WHERE emp_no=? AND status='active'").get(emp);
+  const exist = db.prepare('SELECT * FROM project_people WHERE project_id=? AND emp_no=?').get(projectId, emp);
+  const role = String(role_label || '').trim().slice(0, 24) || null;
+  if (exist) {
+    db.prepare('UPDATE project_people SET name=?, role_label=?, user_id=?, updated_at=? WHERE id=?')
+      .run(nm, role || exist.role_label, user?.id || exist.user_id || null, ts, exist.id);
+    // 若名册里改的正是系统用户名，同步回 users，保持两处显示一致
+    if (user && user.name !== nm) db.prepare('UPDATE users SET name=? WHERE id=?').run(nm, user.id);
+    return { person: db.prepare('SELECT * FROM project_people WHERE id=?').get(exist.id), created: false };
+  }
+  const id = uid();
+  db.prepare(`INSERT INTO project_people (id,project_id,name,emp_no,role_label,user_id,sort_order,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`).run(id, projectId, nm, emp, role, user?.id || null, sortOrder, ts, ts);
+  return { person: db.prepare('SELECT * FROM project_people WHERE id=?').get(id), created: true };
+}
+
+function updatePerson(projectId, personId, patch) {
+  const row = db.prepare('SELECT * FROM project_people WHERE id=? AND project_id=?').get(personId, projectId);
+  if (!row) return { error: '人员不存在', notFound: true };
+  const name = String(patch?.name ?? row.name).trim().slice(0, 32);
+  const role = String(patch?.role_label ?? row.role_label ?? '').trim().slice(0, 24) || null;
+  if (!name) return { error: '姓名不能为空' };
+  db.prepare('UPDATE project_people SET name=?, role_label=?, updated_at=? WHERE id=?').run(name, role, nowISO(), personId);
+  return { person: db.prepare('SELECT * FROM project_people WHERE id=?').get(personId) };
+}
+
+function deletePerson(projectId, personId) {
+  const row = db.prepare('SELECT * FROM project_people WHERE id=? AND project_id=?').get(personId, projectId);
+  if (!row) return { error: '人员不存在', notFound: true };
+  db.prepare('DELETE FROM project_people WHERE id=?').run(personId);
+  return { ok: true, removed: row };
+}
+
+/** 首次进入人员页时，把系统账号里的项目成员铺入名册，避免一上来空表 */
+function seedPeopleFromMembers(projectId) {
+  const count = db.prepare('SELECT COUNT(*) c FROM project_people WHERE project_id=?').get(projectId).c;
+  if (count) return listPeople(projectId);
+  const members = db.prepare(`SELECT m.role_label, u.name, u.emp_no, u.id AS user_id
+    FROM project_members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.role_in_project DESC, u.name`).all(projectId);
+  const project = db.prepare('SELECT owner_name FROM projects WHERE id=?').get(projectId);
+  const ts = nowISO();
+  let i = 0;
+  for (const m of members) {
+    i += 1;
+    const role = m.role_label || (project?.owner_name === m.name ? '项目经理' : '开发');
+    db.prepare(`INSERT OR IGNORE INTO project_people (id,project_id,name,emp_no,role_label,user_id,sort_order,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(uid(), projectId, m.name, m.emp_no, role, m.user_id, i * 10, ts, ts);
+  }
+  return listPeople(projectId);
+}
+
+// ---------- 业务 Tab 配置（需求 / 事务 / 问题 三个场景的数据类型） ----------
+/** 场景 → 该场景下的默认 Tab；问题沿用原有的现场 / 实验室两条 */
+const TAB_DEFAULTS = {
+  issues: ['现场问题', '实验室问题'],
+  requirements: [],
+  transactions: [],
+};
+const TAB_SCENES = Object.keys(TAB_DEFAULTS);
+/** 问题分类的历史取值（field/lab）到 Tab 名称的映射，仅用于一次性迁移 */
+const LEGACY_ISSUE_CATEGORY = { field: '现场问题', lab: '实验室问题' };
+
+function listTabs(projectId, module) {
+  return db.prepare('SELECT * FROM module_tabs WHERE project_id=? AND module=? ORDER BY sort_order ASC, name ASC').all(projectId, module);
+}
+
+function ensureTabs(projectId, module) {
+  const existing = listTabs(projectId, module);
+  if (existing.length) return existing;
+  const defaults = TAB_DEFAULTS[module] || [];
+  if (!defaults.length) return existing;
+  const ts = nowISO();
+  defaults.forEach((name, i) => {
+    db.prepare('INSERT OR IGNORE INTO module_tabs (id,project_id,module,name,sort_order,created_at) VALUES (?,?,?,?,?,?)')
+      .run(uid(), projectId, module, name, (i + 1) * 10, ts);
+  });
+  // 问题模块：历史数据按 category 归到对应 Tab
+  if (module === 'issues') {
+    for (const [cat, name] of Object.entries(LEGACY_ISSUE_CATEGORY)) {
+      db.prepare(`UPDATE issues SET data_type=? WHERE project_id=? AND data_type IS NULL AND category=?`).run(name, projectId, cat);
+    }
+  }
+  return listTabs(projectId, module);
+}
+
+/** 整体替换某个场景的 Tab 列表，返回 { tabs, errors, removed } */
+function replaceTabs(projectId, module, names) {
+  if (!TAB_SCENES.includes(module)) return { errors: ['该模块不支持配置 Tab'] };
+  const clean = [];
+  for (const raw of names || []) {
+    const name = String(raw || '').trim().slice(0, 24);
+    if (!name) continue;
+    if (clean.includes(name)) continue;
+    clean.push(name);
+  }
+  if (clean.length > 12) return { errors: ['每个场景最多 12 个 Tab'] };
+  const current = listTabs(projectId, module);
+  const removed = current.filter((t) => !clean.includes(t.name));
+  // 仍有数据挂着的 Tab 不允许直接删除，避免记录变成孤儿数据
+  for (const t of removed) {
+    const c = db.prepare(`SELECT COUNT(*) c FROM ${module} WHERE project_id=? AND data_type=? AND deleted_at IS NULL`).get(projectId, t.name).c;
+    if (c > 0) return { errors: [`Tab「${t.name}」下还有 ${c} 条数据，请先迁移或清空后再删除`] };
+  }
+  const ts = nowISO();
+  for (const t of removed) db.prepare('DELETE FROM module_tabs WHERE id=?').run(t.id);
+  clean.forEach((name, i) => {
+    const exist = current.find((t) => t.name === name);
+    if (exist) db.prepare('UPDATE module_tabs SET sort_order=? WHERE id=?').run((i + 1) * 10, exist.id);
+    else db.prepare('INSERT OR IGNORE INTO module_tabs (id,project_id,module,name,sort_order,created_at) VALUES (?,?,?,?,?,?)').run(uid(), projectId, module, name, (i + 1) * 10, ts);
+  });
+  return { tabs: listTabs(projectId, module), removed };
+}
+
+/** 记录归档到哪个 Tab；未设置且有默认 Tab 时落到第一个 */
+function defaultTabName(projectId, module) {
+  const tabs = ensureTabs(projectId, module);
+  return tabs.length ? tabs[0].name : null;
+}
+
 function listRoles(projectId) {
   return db.prepare('SELECT * FROM project_roles WHERE project_id=? ORDER BY sort_order ASC, name ASC').all(projectId);
 }
@@ -214,13 +356,22 @@ function projectPlan(projectId) {
     start_date: project?.start_date || null,
     end_date: project?.end_date || null,
     roles: listRoles(projectId),
+    people: listPeople(projectId),
     milestones: listMilestones(projectId),
     timeline: timelineTracks(projectId),
+    tabs: {
+      requirements: ensureTabs(projectId, 'requirements'),
+      transactions: ensureTabs(projectId, 'transactions'),
+      issues: ensureTabs(projectId, 'issues'),
+    },
   };
 }
 
 module.exports = {
-  STATUS_LABEL, MILESTONE_STATUS, DEFAULT_ROLES, DEFAULT_TRACK,
+  STATUS_LABEL, MILESTONE_STATUS, DEFAULT_ROLES, DEFAULT_TRACK, PERSON_ROLES,
   getGoal, setGoal, listMilestones, timelineTracks, createMilestone, updateMilestone, deleteMilestone,
-  listRoles, ensureRoles, replaceRoles, projectPlan, today,
+  listRoles, ensureRoles, replaceRoles,
+  listPeople, personByEmp, upsertPerson, updatePerson, deletePerson, seedPeopleFromMembers,
+  TAB_SCENES, TAB_DEFAULTS, listTabs, ensureTabs, replaceTabs, defaultTabName,
+  projectPlan, today,
 };

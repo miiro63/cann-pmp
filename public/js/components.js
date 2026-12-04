@@ -59,7 +59,15 @@
   };
 
   function renderTable(conf, items, opts) {
-    const { sort, order } = opts;
+    const { sort, order, tabs, showTab } = opts;
+    // 总览视图额外插入「所属 Tab」列，可就地改归属（跨 Tab 调整不用进详情）
+    const headTab = showTab ? '<th style="width:132px">所属 Tab</th>' : '';
+    const cellTab = (item) => (showTab
+      ? `<td><select class="select mini" data-assign="${item.id}">
+          ${(tabs || []).map((t) => `<option value="${esc(t.name)}" ${item.data_type === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          <option value="" ${!item.data_type ? 'selected' : ''}>未归类</option>
+        </select></td>`
+      : '');
     const head = conf.columns.map((key) => {
       const sortKey = key === 'plan' ? conf.dateKey : key === 'train_time' ? 'train_time' : key === 'created' ? 'created_at' : key === 'owner' ? null : null;
       const sorted = sortKey && sort === sortKey;
@@ -67,9 +75,10 @@
         ${HEAD_LABELS[key]}${sortKey ? `<span class="s-ico">${sorted ? (order === 'asc' ? '▲' : '▼') : '↕'}</span>` : ''}</th>`;
     }).join('');
     const body = items.map((item) => `<tr data-id="${item.id}">
+      ${showTab ? cellTab(item) : ''}
       ${conf.columns.map((key) => `<td style="${key === 'actions' ? 'text-align:right' : ''}">${cell(conf, key, item)}</td>`).join('')}
     </tr>`).join('');
-    return `<div class="table-wrap"><table class="data"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    return `<div class="table-wrap"><table class="data"><thead><tr>${headTab}${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
   function renderPagination(pagination, onChange) {
@@ -117,7 +126,7 @@
     </div>`;
   }
 
-  function control(field, record) {
+  function control(field, record, conf) {
     const value = record ? record[field.key] : '';
     const req = field.required ? '<span class="req">*</span>' : '';
     const hint = field.hint ? `<span class="hint">${esc(field.hint)}</span>` : '';
@@ -138,6 +147,16 @@
       case 'date':
         input = `<input class="input" type="date" name="${field.key}" value="${value ? U.toLocalDate(value) : ''}">`;
         break;
+      case 'tab': {
+        // 可配置 Tab：所属数据类型
+        const tabs = (App.state.tabs || {})[field.module || (conf && conf.key)] || [];
+        const list = tabs.map((t) => t.name);
+        const cur = value || (list[0] || '');
+        input = list.length
+          ? `<select class="input" name="${field.key}">${list.map((n) => `<option value="${esc(n)}" ${cur === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+          : `<input class="input" name="${field.key}" value="${esc(value || '')}" maxlength="24" placeholder="未配置 Tab，可留空">`;
+        break;
+      }
       case 'person':
         input = personMarkup(field, record);
         break;
@@ -161,7 +180,7 @@
     }
     return groups.map((g) => `<div class="form-section">${esc(g)}</div><div class="form-grid">
       ${conf.fields.filter((f) => f.group === g && !(mode === 'edit' && (f.createOnly || (conf.lockedFields || []).includes(f.key) && !App.state.access?.isProjectAdmin)))
-        .map((f) => control(f, merged)).join('')}
+        .map((f) => control(f, merged, conf)).join('')}
     </div>`).join('');
   }
 

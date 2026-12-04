@@ -7,7 +7,7 @@
 
   const MODULES = {
     requirements: {
-      key: 'requirements', label: '关键需求', one: '需求', icon: 'req', path: '/requirements',
+      key: 'requirements', label: '关键需求', tabs: true, one: '需求', icon: 'req', path: '/requirements',
       desc: '管理版本关键需求的澄清、评审、开发与交付全流程',
       dateLabel: '计划交付时间', dateKey: 'plan_date',
       statuses: REQ_STATUS,
@@ -61,7 +61,7 @@
       progressTitle: '进展历史',
     },
     transactions: {
-      key: 'transactions', label: '事务跟踪', one: '事务', icon: 'task', path: '/transactions',
+      key: 'transactions', label: '事务跟踪', tabs: true, one: '事务', icon: 'task', path: '/transactions',
       desc: '跟踪实验室与现场协同事务的处理进展与结论归档',
       dateLabel: '计划完成时间', dateKey: 'plan_date',
       statuses: SIMPLE_STATUS, kanban: SIMPLE_STATUS,
@@ -111,7 +111,7 @@
       progressTitle: '进展历史',
     },
     issues: {
-      key: 'issues', label: '问题列表', one: '问题', icon: 'issue', path: '/issues',
+      key: 'issues', label: '问题列表', tabs: true, one: '问题', icon: 'issue', path: '/issues',
       desc: '现场与实验室问题的登记、定级、跟踪与闭环',
       dateLabel: '计划解决时间', dateKey: 'plan_date',
       statuses: SIMPLE_STATUS, kanban: SIMPLE_STATUS,
@@ -132,7 +132,7 @@
       hasProgress: false,
       fields: [
         { key: 'title', label: '问题概述', type: 'text', required: true, max: 64, group: '基本信息', full: true },
-        { key: 'category', label: '问题分类', type: 'select', options: [{ value: 'field', label: '现场问题' }, { value: 'lab', label: '实验室问题' }], group: '基本信息' },
+        { key: 'data_type', label: '数据类型', type: 'tab', group: '基本信息', hint: '决定这条问题出现在哪个 Tab 下' },
         { key: 'customer', label: '客户', type: 'text', max: 64, group: '基本信息' },
         { key: 'occurred_date', label: '问题发生日期', type: 'date', required: true, group: '基本信息' },
         { key: 'device_type', label: '设备类型', type: 'text', max: 64, group: '基本信息' },
@@ -150,7 +150,7 @@
       ],
       detail: [
         { title: '基础信息', fields: [
-          { key: 'title', label: '问题概述', full: true }, { key: 'category', label: '问题分类', type: 'category' },
+          { key: 'title', label: '问题概述', full: true }, { key: 'data_type', label: '数据类型', type: 'category' },
           { key: 'customer', label: '客户' }, { key: 'occurred_date', label: '问题发生日期', type: 'date' },
           { key: 'device_type', label: '设备类型' }, { key: 'version', label: '版本' },
           { key: 'description', label: '问题描述', full: true },

@@ -154,6 +154,74 @@ router.delete('/:projectId/milestones/:milestoneId', auth.requireAuth, projectMi
   res.json({ ok: true });
 });
 
+// ---------- 业务 Tab 配置（需求 / 事务 / 问题） ----------
+router.get('/:projectId/tabs', auth.requireAuth, projectMiddleware, (req, res) => {
+  const module = String(req.query.module || '');
+  if (!plan.TAB_SCENES.includes(module)) return res.status(400).json({ error: '该模块不支持配置 Tab' });
+  const tabs = plan.ensureTabs(req.project.id, module);
+  const counts = db.prepare(`SELECT data_type, COUNT(*) c FROM ${module} WHERE project_id=? AND deleted_at IS NULL GROUP BY data_type`).all(req.project.id);
+  res.json({
+    tabs: tabs.map((t) => ({ ...t, count: counts.find((c) => (c.data_type || '') === t.name)?.c || 0 })),
+    canEdit: !!req.access.isProjectAdmin,
+  });
+});
+
+router.put('/:projectId/tabs', auth.requireAuth, projectMiddleware, (req, res) => {
+  if (!req.access.isProjectAdmin) return res.status(403).json({ error: '仅项目管理员可配置 Tab' });
+  const module = String(req.body?.module || '');
+  const names = Array.isArray(req.body?.tabs) ? req.body.tabs : null;
+  if (!names) return res.status(400).json({ error: 'Tab 列表格式不正确' });
+  const result = plan.replaceTabs(req.project.id, module, names);
+  if (result.errors) return res.status(400).json({ error: result.errors.join('；'), errors: result.errors });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'tab_config', project_id: req.project.id, module, description: `配置${module} Tab：${result.tabs.map((t) => t.name).join('、') || '（空）'}`, ip: req.ip });
+  res.json({ tabs: result.tabs });
+});
+
+// 把某条记录归到另一个 Tab（总览里跨 Tab 调整归属）
+router.patch('/:projectId/tabs/assign', auth.requireAuth, projectMiddleware, (req, res) => {
+  const { module, record_id: recordId, data_type: dataType } = req.body || {};
+  if (!plan.TAB_SCENES.includes(module)) return res.status(400).json({ error: '该模块不支持配置 Tab' });
+  const names = plan.ensureTabs(req.project.id, module).map((t) => t.name);
+  if (dataType && !names.includes(dataType)) return res.status(400).json({ error: '目标 Tab 不存在' });
+  const row = db.prepare(`SELECT id FROM ${module} WHERE id=? AND project_id=? AND deleted_at IS NULL`).get(recordId, req.project.id);
+  if (!row) return res.status(404).json({ error: '记录不存在' });
+  db.prepare(`UPDATE ${module} SET data_type=?, updated_at=? WHERE id=?`).run(dataType || null, nowISO(), recordId);
+  res.json({ ok: true });
+});
+
+// ---------- 项目人员名册（姓名 / 工号 / 角色，不是系统账号） ----------
+router.get('/:projectId/people', auth.requireAuth, projectMiddleware, (req, res) => {
+  const people = plan.seedPeopleFromMembers(req.project.id);
+  res.json({
+    people,
+    roleOptions: plan.PERSON_ROLES,
+    canEdit: !!req.access.isProjectAdmin,
+  });
+});
+
+router.post('/:projectId/people', auth.requireAuth, projectMiddleware, requireProjectAdmin, (req, res) => {
+  const { name, emp_no, role_label } = req.body || {};
+  const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order),0) m FROM project_people WHERE project_id=?').get(req.project.id).m;
+  const result = plan.upsertPerson(req.project.id, { name, emp_no, role_label }, maxOrder + 10);
+  if (result.error) return res.status(400).json({ error: result.error });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'people_save', project_id: req.project.id, module: 'projects', record_id: result.person.id, description: `${result.created ? '新增' : '更新'}项目人员 ${result.person.name}（${result.person.emp_no}）`, ip: req.ip });
+  res.status(result.created ? 201 : 200).json({ person: result.person });
+});
+
+router.patch('/:projectId/people/:personId', auth.requireAuth, projectMiddleware, requireProjectAdmin, (req, res) => {
+  const result = plan.updatePerson(req.project.id, req.params.personId, req.body || {});
+  if (result.error) return res.status(result.notFound ? 404 : 400).json({ error: result.error });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'people_save', project_id: req.project.id, module: 'projects', record_id: result.person.id, description: `更新项目人员 ${result.person.name}（${result.person.emp_no}）`, ip: req.ip });
+  res.json({ person: result.person });
+});
+
+router.delete('/:projectId/people/:personId', auth.requireAuth, projectMiddleware, requireProjectAdmin, (req, res) => {
+  const result = plan.deletePerson(req.project.id, req.params.personId);
+  if (result.error) return res.status(result.notFound ? 404 : 400).json({ error: result.error });
+  auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'people_delete', project_id: req.project.id, module: 'projects', record_id: req.params.personId, description: `移除项目人员 ${result.removed.name}（${result.removed.emp_no}）`, ip: req.ip });
+  res.json({ ok: true });
+});
+
 // ---------- 项目角色配置 ----------
 router.get('/:projectId/roles', auth.requireAuth, projectMiddleware, (req, res) => {
   const roles = plan.ensureRoles(req.project.id);

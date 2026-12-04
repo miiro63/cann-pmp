@@ -39,6 +39,7 @@
   function systemNav() {
     const items = [];
     if (['super_admin', 'admin'].includes(App.state.user?.role)) items.push({ key: 'users', label: '用户管理', icon: 'users', hash: '#/users' });
+    if (App.state.access?.isProjectAdmin) items.push({ key: 'people', label: '项目人员', icon: 'users', hash: '#/people' });
     if (App.state.access?.isProjectAdmin) items.push({ key: 'settings', label: '项目设置', icon: 'settings', hash: '#/settings' });
     if (App.state.user?.role === 'super_admin') items.push({ key: 'audit', label: '操作日志', icon: 'log', hash: '#/audit' });
     return items.length ? [{ group: '系统', items }] : [];
@@ -348,6 +349,7 @@
     users: () => App.views.users,
     audit: () => App.views.audit,
     settings: () => App.views.settings,
+    people: () => App.views.people,
     applications: () => App.views.applications,
   };
 
@@ -375,6 +377,7 @@
     if (key === 'users' && !['super_admin', 'admin'].includes(App.state.user.role)) { location.hash = '#/dashboard'; return; }
     if (key === 'audit' && App.state.user.role !== 'super_admin') { location.hash = '#/dashboard'; return; }
     if (key === 'settings' && !App.state.access?.isProjectAdmin) { location.hash = '#/dashboard'; return; }
+    if (key === 'people' && !App.state.access?.isProjectAdmin) { location.hash = '#/dashboard'; return; }
 
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.nav === key));
     App.charts.forEach((c) => { try { c.dispose(); } catch { /* ignore */ } });

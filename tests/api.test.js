@@ -816,6 +816,137 @@ test('周报编辑页：可保存板块顺序、隐藏板块与文字，并同�
   await admin.req(`/api/projects/${projectId}/reports/${reportId}`, { method: 'DELETE' });
 });
 
+// ---------------- 可配置 Tab 与表格导入 ----------------
+test('项目人员名册：只维护姓名 / 工号 / 角色，与系统账号解耦', async () => {
+  const res = await admin.req(`/api/projects/${projectId}/people`);
+  assert.equal(res.status, 200);
+  assert.ok(Array.isArray(res.data.people), '应返回人员数组');
+  // 名册首次访问时按项目成员铺底
+  assert.ok(res.data.people.length > 0, '首次访问应从项目成员铺入名册');
+  assert.ok(res.data.roleOptions.includes('开发'));
+
+  const created = await admin.req(`/api/projects/${projectId}/people`, {
+    method: 'POST', body: { name: '外部协作李工', emp_no: 'OUT-TEST-1', role_label: '测试' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  assert.equal(created.data.person.emp_no, 'OUT-TEST-1');
+  assert.equal(created.data.person.user_id, null, '名册人员不应绑定不存在的系统账号');
+
+  // 同一工号重复提交按更新处理，不产生重复记录
+  const again = await admin.req(`/api/projects/${projectId}/people`, {
+    method: 'POST', body: { name: '外部协作李工', emp_no: 'OUT-TEST-1', role_label: '开发' },
+  });
+  assert.equal(again.status, 200);
+  const list = await admin.req(`/api/projects/${projectId}/people`);
+  assert.equal(list.data.people.filter((p) => p.emp_no === 'OUT-TEST-1').length, 1);
+  assert.equal(list.data.people.find((p) => p.emp_no === 'OUT-TEST-1').role_label, '开发');
+
+  const del = await admin.req(`/api/projects/${projectId}/people/${created.data.person.id}`, { method: 'DELETE' });
+  assert.equal(del.status, 200);
+});
+
+test('可配置 Tab：配置需求 / 事务的 Tab，记录按数据类型归类且总览可见全部', async () => {
+  // 问题模块自带现场 / 实验室两个默认 Tab
+  const issueTabs = await admin.req(`/api/projects/${projectId}/tabs?module=issues`);
+  assert.equal(issueTabs.status, 200);
+  assert.deepEqual(issueTabs.data.tabs.map((t) => t.name), ['现场问题', '实验室问题']);
+
+  let res = await admin.req(`/api/projects/${projectId}/tabs`, { method: 'PUT', body: { module: 'requirements', tabs: ['版本需求', '客户定制'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.deepEqual(res.data.tabs.map((t) => t.name), ['版本需求', '客户定制']);
+  res = await admin.req(`/api/projects/${projectId}/tabs`, { method: 'PUT', body: { module: 'transactions', tabs: ['现场协同', '内部事务'] } });
+  assert.equal(res.status, 200);
+
+  // 未指定数据类型时落到第一个 Tab
+  const created = await admin.req(`/api/projects/${projectId}/requirements`, {
+    method: 'POST',
+    body: { title: 'Tab 归类测试需求', status: '需求澄清', priority: 'P2', se_name: '王宇', se_emp_no: 'C0101', owner_name: '赵敏', owner_emp_no: 'C0102', plan_date: '2026-12-30' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  assert.equal(created.data.record.data_type, '版本需求', '未指定时应归入第一个 Tab');
+  const rid = created.data.record.id;
+
+  const tabView = await admin.req(`/api/projects/${projectId}/requirements?tab=${encodeURIComponent('版本需求')}`);
+  assert.equal(tabView.status, 200);
+  assert.ok(tabView.data.items.some((i) => i.id === rid), 'Tab 视图应包含该记录');
+  assert.ok(tabView.data.tabs.find((t) => t.name === '版本需求').count >= 1);
+
+  const otherView = await admin.req(`/api/projects/${projectId}/requirements?tab=${encodeURIComponent('客户定制')}`);
+  assert.ok(!otherView.data.items.some((i) => i.id === rid), '其他 Tab 不应包含该记录');
+
+  const overview = await admin.req(`/api/projects/${projectId}/requirements?tab=__overview`);
+  assert.ok(overview.data.items.some((i) => i.id === rid), '总览应包含全部数据');
+
+  // 总览里就地改归属
+  const assign = await admin.req(`/api/projects/${projectId}/tabs/assign`, { method: 'PATCH', body: { module: 'requirements', record_id: rid, data_type: '客户定制' } });
+  assert.equal(assign.status, 200);
+  const moved = await admin.req(`/api/projects/${projectId}/requirements?tab=${encodeURIComponent('客户定制')}`);
+  assert.ok(moved.data.items.some((i) => i.id === rid), '改归属后应出现在新 Tab');
+
+  // 仍有数据的 Tab 不允许删除
+  const bad = await admin.req(`/api/projects/${projectId}/tabs`, { method: 'PUT', body: { module: 'requirements', tabs: ['版本需求'] } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /还有 1 条数据/);
+});
+
+test('表格导入：下载模板、解析预览、确认导入，人员管理只进名册', async () => {
+  const tpl = await admin.req(`/api/projects/${projectId}/import/template`, { raw: true });
+  assert.equal(tpl.status, 200);
+  const buf = Buffer.from(await tpl.arrayBuffer());
+  assert.equal(buf.slice(0, 2).toString(), 'PK', '模板应是 xlsx（zip）');
+  assert.ok(buf.length > 3000);
+
+  // xlsx 二进制直接走原生 fetch，避免 JSON 封装改动响应体
+  const native = await fetch(`${base}/api/projects/${projectId}/import/parse`, {
+    method: 'POST',
+    headers: { Cookie: admin.cookie, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    body: buf,
+  });
+  const preview = await native.json();
+  assert.equal(native.status, 200, JSON.stringify(preview).slice(0, 300));
+  const labels = preview.sheets.map((s) => s.label);
+  assert.deepEqual(labels, ['关键需求', '事务跟踪', '问题列表', '培训', '负向改进', '人员管理'], '6 个 Sheet 都应识别');
+  assert.ok(preview.total.rows >= 6, '模板包含样例行');
+  assert.equal(preview.total.invalid, 0, '模板样例行不应有错误');
+
+  // 改一个标题，避免重复导入后名称混淆；同时校验错误行只跳过不阻断
+  const reqSheet = preview.sheets.find((s) => s.module === 'requirements');
+  reqSheet.rows[0].data.title = '导入测试需求-自动化';
+  const issueSheet = preview.sheets.find((s) => s.module === 'issues');
+  issueSheet.rows.push({ rowNumber: 99, action: 'error', errors: ['构造的错误行'], data: { title: '坏行' } });
+  const peopleSheet = preview.sheets.find((s) => s.module === 'people');
+  peopleSheet.rows[0].data.name = '导入测试人员';
+  peopleSheet.rows[0].data.emp_no = 'IMP-TEST-9';
+  peopleSheet.rows[0].data.role_label = '测试';
+
+  const commit = await admin.req(`/api/projects/${projectId}/import/commit`, { method: 'POST', body: { preview } });
+  assert.equal(commit.status, 200, JSON.stringify(commit.data));
+  assert.ok(commit.data.created['关键需求'] >= 1);
+  assert.ok(commit.data.created['负向改进'] >= 1);
+  assert.equal(commit.data.created['问题列表'], issueSheet.rows.filter((r) => r.action !== 'error').length, '错误行应被跳过，其余正常导入');
+  assert.equal(commit.data.updated['人员管理'] + commit.data.created['人员管理'], 1);
+
+  const reqs = await admin.req(`/api/projects/${projectId}/requirements?tab=__overview`);
+  assert.ok(reqs.data.items.some((i) => i.title === '导入测试需求-自动化'), '导入的需求应能查到');
+  const people = await admin.req(`/api/projects/${projectId}/people`);
+  const imported = people.data.people.find((p) => p.emp_no === 'IMP-TEST-9');
+  assert.ok(imported, '人员管理 Sheet 应写入项目名册');
+  assert.equal(imported.name, '导入测试人员');
+  assert.equal(imported.role_label, '测试');
+
+  // 人员管理不创建系统账号
+  const users = await admin.req('/api/admin/users?keyword=IMP-TEST-9');
+  assert.equal((users.data.users || []).length, 0, '人员管理不应创建系统账号');
+
+  // 未识别的 Sheet 会被忽略并提示
+  const unknown = await fetch(`${base}/api/projects/${projectId}/import/parse`, {
+    method: 'POST',
+    headers: { Cookie: admin.cookie, 'Content-Type': 'application/octet-stream' },
+    body: Buffer.from('not an xlsx'),
+  });
+  assert.equal(unknown.status, 400, '非法文件应返回 400');
+});
+
 test('清理：自动化测试项目按业务规则归档，不进入活跃项目列表', async () => {
   // 项目含业务数据时删除接口只会归档（防误删保护），因此这里断言的是归档规则生效
   const list = await admin.req('/api/projects');

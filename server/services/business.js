@@ -76,7 +76,15 @@ const CONFIG = {
 
 const PERSON_PREFIX_NAME = { se: 'se', owner: 'owner', lab: 'lab_owner', site: 'site_tracker', trainer: 'trainer' };
 
-function normalizePersonFields(module, data) {
+/** 支持可配置 Tab 的场景：记录用 data_type 归到某个 Tab */
+const TAB_MODULES = ['requirements', 'transactions', 'issues'];
+
+/**
+ * 人员归一：先查项目人员名册（只要姓名 / 工号），再对齐到系统账号。
+ * 名册里的人如果没有系统账号，照样能写进业务记录，只是不会有站内通知。
+ * 顺手把名册里的人反哺进 users 之外的引用字段，保证列表与矩阵显示一致。
+ */
+function normalizePersonFields(module, data, projectId) {
   const out = { ...data };
   for (const role of CONFIG[module].personFields) {
     const prefix = PERSON_PREFIX_NAME[role];
@@ -84,19 +92,34 @@ function normalizePersonFields(module, data) {
     const nameKey = `${prefix}_name`;
     const uidKey = `${prefix}_user_id`;
     if (empKey in out) {
-      const emp = (out[empKey] || '').trim();
+      const emp = String(out[empKey] || '').trim();
       if (!emp) {
         out[uidKey] = null;
         continue;
       }
       const user = db.prepare("SELECT id, name, emp_no FROM users WHERE emp_no = ? AND status = 'active'").get(emp);
+      const person = projectId ? require('./projectplan').personByEmp(projectId, emp) : null;
       if (user) {
         out[empKey] = user.emp_no;
         if (!out[nameKey]) out[nameKey] = user.name;
         out[uidKey] = user.id;
       } else {
+        // 没有系统账号也允许录入，姓名以名册为准
+        out[empKey] = emp;
+        if (person && !out[nameKey]) out[nameKey] = person.name;
         out[uidKey] = null;
       }
+    }
+  }
+  // Tab 归属：未指定时落到该场景的第一个 Tab
+  if (TAB_MODULES.includes(module) && projectId) {
+    const { ensureTabs } = require('./projectplan');
+    const tabs = ensureTabs(projectId, module);
+    const names = tabs.map((t) => t.name);
+    const wanted = String(out.data_type || '').trim();
+    if (!wanted && names.length) out.data_type = names[0];
+    else if (wanted && names.length && !names.includes(wanted)) {
+      out._tabError = `「${wanted}」不是当前场景下的有效 Tab`;
     }
   }
   return out;
@@ -150,6 +173,15 @@ function listRecords(module, access, project, query, soonDays) {
   const conf = CONFIG[module];
   const where = ['t.project_id = ?', 't.deleted_at IS NULL'];
   const params = [project.id];
+
+  // 可配置 Tab：传 tab=__overview 或空表示总览（全部数据），传其它值精确匹配该 Tab；
+  // 传 tab=__none 只看未归类的历史数据。问题模块的历史 category 也一并兼容。
+  const tabModules = TAB_MODULES.includes(module);
+  const tabParam = tabModules && query.tab !== undefined ? String(query.tab) : null;
+  if (tabModules && tabParam && tabParam !== '__overview') {
+    if (tabParam === '__none') where.push('(t.data_type IS NULL OR t.data_type = \'\')');
+    else { where.push('t.data_type = ?'); params.push(tabParam); }
+  }
 
   if (query.keyword) {
     const kw = `%${query.keyword.trim()}%`;
@@ -248,9 +280,20 @@ function listRecords(module, access, project, query, soonDays) {
   for (const r of statusRows) summary[r.status] = r.c;
   summary.__all = statusRows.reduce((s, r) => s + r.c, 0);
   if (module === 'issues') {
-    const catRows = db.prepare(`SELECT category, COUNT(*) c FROM issues WHERE project_id=? AND deleted_at IS NULL GROUP BY category`).all(project.id);
+    const catRows = db.prepare('SELECT category, COUNT(*) c FROM issues WHERE project_id=? AND deleted_at IS NULL GROUP BY category').all(project.id);
     summary.__field = catRows.find((r) => r.category === 'field')?.c || 0;
     summary.__lab = catRows.find((r) => r.category === 'lab')?.c || 0;
+  }
+
+  // Tab 列表与各 Tab 的记录数（总览 + 每个 Tab + 未归类）
+  let tabs = [];
+  if (tabModules) {
+    const { ensureTabs } = require('./projectplan');
+    const list = ensureTabs(project.id, module);
+    const counts = db.prepare(`SELECT data_type, COUNT(*) c FROM ${conf.table} WHERE project_id=? AND deleted_at IS NULL GROUP BY data_type`).all(project.id);
+    const cnt = (name) => counts.find((r) => (r.data_type || '') === name)?.c || 0;
+    tabs = list.map((t) => ({ id: t.id, name: t.name, count: cnt(t.name) }));
+    summary.__uncategorized = counts.filter((r) => !r.data_type).reduce((s, r) => s + r.c, 0);
   }
 
   return {
@@ -258,6 +301,7 @@ function listRecords(module, access, project, query, soonDays) {
     pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
     options: { components: [...new Set(components)], owners },
     summary,
+    tabs,
   };
 }
 
@@ -299,8 +343,9 @@ function notifyBusiness(projectId, module, record, type, title, content, actor) 
 
 function createRecord(module, project, data, user) {
   const conf = CONFIG[module];
-  const clean = normalizePersonFields(module, { ...data });
+  const clean = normalizePersonFields(module, { ...data }, project.id);
   const errors = validate(module, clean);
+  if (clean._tabError) errors.push(clean._tabError);
   if (errors.length) return { errors };
   const id = uid();
   const ts = nowISO();
@@ -312,10 +357,10 @@ function createRecord(module, project, data, user) {
 
   if (module === 'requirements') {
     const progress = (clean.progress || '').slice(0, 512);
-    db.prepare(`INSERT INTO requirements (id,project_id,title,description,status,priority,progress,se_name,se_emp_no,se_user_id,
+    db.prepare(`INSERT INTO requirements (id,project_id,data_type,title,description,status,priority,progress,se_name,se_emp_no,se_user_id,
       owner_name,owner_emp_no,owner_user_id,component,jdc_url,plan_date,submitter_id,submitter_name,submitter_emp_no,created_at,updated_at,last_modified_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      base.id, project.id, clean.title, clean.description || '', clean.status, clean.priority, progress,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      base.id, project.id, clean.data_type || null, clean.title, clean.description || '', clean.status, clean.priority, progress,
       clean.se_name, clean.se_emp_no, clean.se_user_id || null,
       clean.owner_name, clean.owner_emp_no, clean.owner_user_id || null,
       clean.component || null, clean.jdc_url || null, parseBeijing(clean.plan_date),
@@ -326,10 +371,10 @@ function createRecord(module, project, data, user) {
         VALUES (?,?,?,?,?,?,?,?)`).run(uid(), project.id, id, progress, user.id, user.name, user.emp_no, ts);
     }
   } else if (module === 'transactions') {
-    db.prepare(`INSERT INTO transactions (id,project_id,title,detail,progress,priority,lab_owner_name,lab_owner_emp_no,lab_owner_user_id,
+    db.prepare(`INSERT INTO transactions (id,project_id,data_type,title,detail,progress,priority,lab_owner_name,lab_owner_emp_no,lab_owner_user_id,
       site_tracker_name,site_tracker_emp_no,site_tracker_user_id,submitter_id,submitter_name,submitter_emp_no,component,plan_date,status,conclusion,created_at,updated_at,last_modified_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      base.id, project.id, clean.title, clean.detail || '', clean.progress, clean.priority,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      base.id, project.id, clean.data_type || null, clean.title, clean.detail || '', clean.progress, clean.priority,
       clean.lab_owner_name || null, clean.lab_owner_emp_no || null, clean.lab_owner_user_id || null,
       clean.site_tracker_name || null, clean.site_tracker_emp_no || null, clean.site_tracker_user_id || null,
       user.id, user.name, user.emp_no, clean.component || null, parseBeijing(clean.plan_date), clean.status, clean.conclusion || null, ts, ts, user.name
@@ -337,10 +382,10 @@ function createRecord(module, project, data, user) {
     db.prepare(`INSERT INTO transaction_progress (id,project_id,transaction_id,content,user_id,user_name,user_emp_no,created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run(uid(), project.id, id, clean.progress, user.id, user.name, user.emp_no, ts);
   } else if (module === 'issues') {
-    db.prepare(`INSERT INTO issues (id,project_id,category,customer,occurred_date,device_type,version,title,description,dts_no,issue_url,status,
+    db.prepare(`INSERT INTO issues (id,project_id,category,data_type,customer,occurred_date,device_type,version,title,description,dts_no,issue_url,status,
       component,owner_name,owner_emp_no,owner_user_id,risk,plan_date,actual_date,root_cause,submitter_id,submitter_name,submitter_emp_no,created_at,updated_at,last_modified_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      base.id, project.id, clean.category || 'field', clean.customer || null, parseBeijing(clean.occurred_date), clean.device_type || null, clean.version || null,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      base.id, project.id, clean.category || (clean.data_type === '实验室问题' ? 'lab' : 'field'), clean.data_type || null, clean.customer || null, parseBeijing(clean.occurred_date), clean.device_type || null, clean.version || null,
       clean.title, clean.description || '', clean.dts_no || null, clean.issue_url || null, clean.status, clean.component || null,
       clean.owner_name, clean.owner_emp_no, clean.owner_user_id || null, clean.risk,
       clean.plan_date ? parseBeijing(clean.plan_date) : null, clean.actual_date ? parseBeijing(clean.actual_date) : null,
@@ -379,11 +424,12 @@ function updateRecord(module, project, record, data, user, access) {
   let allowed = { ...data };
   if (!isAdmin) {
     allowed = {};
-    for (const f of conf.ordinaryEdit) if (f in data) allowed[f] = data[f];
+    for (const f of [...conf.ordinaryEdit, 'data_type']) if (f in data) allowed[f] = data[f];
     if (!Object.keys(allowed).length) return { errors: ['没有可修改的字段权限'] };
   }
-  const clean = normalizePersonFields(module, allowed);
+  const clean = normalizePersonFields(module, allowed, project.id);
   const errors = validate(module, clean, { partial: true });
+  if (clean._tabError) errors.push(clean._tabError);
   if (module === 'transactions' && ('lab_owner_emp_no' in clean || 'site_tracker_emp_no' in clean)) {
     const lab = 'lab_owner_emp_no' in clean ? clean.lab_owner_emp_no : record.lab_owner_emp_no;
     const site = 'site_tracker_emp_no' in clean ? clean.site_tracker_emp_no : record.site_tracker_emp_no;
@@ -446,6 +492,7 @@ function softDelete(module, project, record, user) {
 // 导出列：覆盖全部业务字段（而非列表页展示列）。顺序按「标识 → 状态 → 人员 → 时间 → 内容 → 链接 → 审计」组织。
 const EXPORT_COLUMNS = {
   requirements: [
+    ['data_type', '数据类型'],
     ['title', '需求概述'],
     ['description', '详细描述'],
     ['status', '状态'],
@@ -465,6 +512,7 @@ const EXPORT_COLUMNS = {
     ['last_modified_by', '最后操作人'],
   ],
   transactions: [
+    ['data_type', '数据类型'],
     ['title', '事项概述'],
     ['detail', '事项详情'],
     ['status', '状态'],
@@ -484,6 +532,7 @@ const EXPORT_COLUMNS = {
     ['last_modified_by', '最后操作人'],
   ],
   issues: [
+    ['data_type', '数据类型'],
     ['category_label', '问题分类'],
     ['customer', '客户'],
     ['title', '问题概述'],

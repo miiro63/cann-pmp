@@ -996,3 +996,35 @@ table.matrix tbody tr:hover { background: #f9fbff; }
 .mx-load { font-weight: 600; color: var(--ink-2); }
 .mx-load.warn { color: var(--red); }
 .auth-alert.warn { background: var(--amber-soft); color: var(--amber); border-color: #f5dfbb; }
+
+/* ---------- 可配置 Tab ---------- */
+.tab-add { margin-left: auto; border: 0; background: none; color: var(--muted-2); font-size: 12px; padding: 0 10px; display: flex; align-items: center; gap: 3px; cursor: pointer; }
+.tab-add:hover { color: var(--primary); }
+.tab-add .icon { width: 12px; height: 12px; }
+.tab-editor-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.tab-editor-row .input { flex: 1; }
+.tab-editor-row .cnt { font-size: 11px; color: var(--muted-2); white-space: nowrap; }
+.tab-editor-row .icon-btn { width: 26px; height: 26px; }
+
+/* ---------- 表格导入 ---------- */
+.imp-zone { border: 1.5px dashed #c7d6ef; border-radius: 10px; background: #f8fbff; padding: 22px 16px; text-align: center; cursor: pointer; transition: all .15s; }
+.imp-zone:hover, .imp-zone.dragover { border-color: var(--primary); background: var(--primary-soft); }
+.imp-zone .icon { width: 26px; height: 26px; color: var(--primary); }
+.imp-zone b { display: block; margin: 6px 0 2px; font-size: 13px; }
+.imp-zone span { font-size: 11.5px; color: var(--muted); }
+.imp-sum { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 8px; }
+.imp-sum .is-box { flex: 1 1 0; min-width: 92px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; }
+.imp-sum .is-num { font-size: 17px; font-weight: 700; line-height: 1.2; }
+.imp-sum .is-lbl { font-size: 11px; color: var(--muted); }
+.imp-sheet { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+.imp-sheet-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #f8fafc; font-size: 12.5px; }
+.imp-sheet-head b { font-weight: 600; }
+.imp-sheet-head .tag { font-size: 10.5px; border-radius: 4px; padding: 1px 6px; }
+.imp-rows { max-height: 240px; overflow: auto; }
+.imp-rows table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.imp-rows th, .imp-rows td { padding: 5px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.imp-rows th { background: #fff; color: var(--muted); font-weight: 500; position: sticky; top: 0; }
+.imp-rows tr.is-error td { background: #fff7f7; }
+.imp-rows .err { color: var(--red); }
+.imp-rows .ok { color: #059669; }
+.imp-note { font-size: 11.5px; color: var(--muted); margin-top: 6px; }

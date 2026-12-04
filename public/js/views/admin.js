@@ -277,6 +277,8 @@
         <div class="card setting-nav">
           <button data-tab="info" class="${tab === 'info' ? 'active' : ''}">${icon('project')}项目信息</button>
           <button data-tab="members" class="${tab === 'members' ? 'active' : ''}">${icon('users')}成员与权限</button>
+          <button data-tab="people" class="${tab === 'people' ? 'active' : ''}">${icon('users')}项目人员名册</button>
+          <button data-tab="tabs" class="${tab === 'tabs' ? 'active' : ''}">${icon('task')}业务 Tab 配置</button>
           <button data-tab="alerts" class="${tab === 'alerts' ? 'active' : ''}">${icon('alert')}预警与通知</button>
           ${App.state.user.role === 'super_admin' ? `<button data-tab="projects" class="${tab === 'projects' ? 'active' : ''}">${icon('settings')}项目管理</button>` : ''}
         </div>
@@ -289,6 +291,8 @@
     const body = root.querySelector('#settings-body');
     if (tab === 'info') await renderInfo(body);
     else if (tab === 'members') await renderMembers(body);
+    else if (tab === 'people') await renderPeople(body);
+    else if (tab === 'tabs') await renderTabs(body);
     else if (tab === 'alerts') await renderAlerts(body);
     else await renderProjects(body);
 
@@ -539,6 +543,93 @@
       });
     }
 
+    // 项目人员名册：只维护姓名 / 工号 / 角色，和系统账号是两回事
+    async function renderPeople(box) {
+      const data = await App.api.get(`/projects/${pid}/people`);
+      const canEdit = !!data.canEdit;
+      box.innerHTML = `<div class="card">
+        <div class="card-head"><h3>项目人员名册</h3>
+          <span class="ch-sub">共 ${data.people.length} 人 · 只维护姓名 / 工号 / 角色，不涉及系统登录账号</span>
+          <div class="ch-actions">${canEdit ? `<button class="btn btn-sm btn-primary" id="pp-add">${icon('plus')}新增人员</button>` : ''}
+            <button class="btn btn-sm" id="pp-import">${icon('download')}表格导入</button></div></div>
+        <div class="card-body" id="pp-body">${data.people.length ? `<div class="table-wrap"><table class="data">
+          <thead><tr><th>姓名</th><th>工号</th><th>角色</th><th>系统账号</th><th style="text-align:right">操作</th></tr></thead>
+          <tbody>${data.people.map((p) => `<tr>
+            <td><div class="t-person">${avatar(p.name, 'sm')}<div class="nm">${esc(p.name)}</div></div></td>
+            <td><span class="t-mono">${esc(p.emp_no)}</span></td>
+            <td><span class="badge b-blue plain">${esc(p.role_label || '未分配')}</span></td>
+            <td>${p.linked_username ? `<span class="tiny muted">@${esc(p.linked_username)}</span>` : '<span class="t-mute tiny">仅名册</span>'}</td>
+            <td style="text-align:right">${canEdit ? `<button class="btn btn-sm btn-ghost" data-pedit="${p.id}">${icon('edit')}编辑</button>
+              <button class="btn btn-sm btn-ghost" data-pdel="${p.id}">移除</button>` : ''}</td>
+          </tr>`).join('')}</tbody></table></div>` : U.emptyState('名册为空', '新增人员或通过表格导入维护项目人员')}</div>
+      </div>`;
+      const reload = () => App.views.settings(root);
+      box.querySelector('#pp-import').onclick = () => App.ui.importDialog({ key: 'people' }, reload);
+      const openForm = (p) => U.modal({
+        title: p ? `编辑人员 · ${p.name}` : '新增项目人员',
+        sub: '工号是唯一标识，同一项目内不能重复；与系统用户账号无关',
+        body: `<div class="form-grid">
+          <div class="field"><label>姓名<span class="req">*</span></label><input class="input" id="pp-name" maxlength="32" value="${esc(p?.name || '')}"></div>
+          <div class="field"><label>工号<span class="req">*</span></label><input class="input" id="pp-emp" maxlength="32" value="${esc(p?.emp_no || '')}" ${p ? 'disabled' : ''}></div>
+          <div class="field full"><label>角色</label><select class="input" id="pp-role">
+            <option value="">未分配</option>
+            ${(data.roleOptions || []).map((r) => `<option value="${esc(r)}" ${p?.role_label === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+          </select></div></div>`,
+        footer: '<button class="btn" data-x="close">取消</button><button class="btn btn-primary" data-x="ok">保存</button>',
+        onMount: (node, close) => {
+          node.querySelector('[data-x="close"]').onclick = close;
+          node.querySelector('[data-x="ok"]').onclick = async () => {
+            const payload = { name: node.querySelector('#pp-name').value.trim(), role_label: node.querySelector('#pp-role').value };
+            if (!payload.name) return U.toast('姓名不能为空', 'error');
+            try {
+              if (p) await App.api.patch(`/projects/${pid}/people/${p.id}`, payload);
+              else {
+                payload.emp_no = node.querySelector('#pp-emp').value.trim();
+                if (!payload.emp_no) return U.toast('工号不能为空', 'error');
+                await App.api.post(`/projects/${pid}/people`, payload);
+              }
+              U.toast('已保存'); close(); reload();
+            } catch (e) { U.toast(e.message, 'error'); }
+          };
+        },
+      });
+      const add = box.querySelector('#pp-add');
+      if (add) add.onclick = () => openForm(null);
+      box.querySelectorAll('[data-pedit]').forEach((b) => { b.onclick = () => openForm(data.people.find((p) => p.id === b.dataset.pedit)); });
+      box.querySelectorAll('[data-pdel]').forEach((b) => {
+        b.onclick = async () => {
+          const p = data.people.find((x) => x.id === b.dataset.pdel);
+          const ok = await U.confirmDialog({ title: '移出名册', message: `确认把「${p.name}（${p.emp_no}）」移出项目名册？`, detail: '已录入的业务记录不会受影响，只是后续下拉框里不再出现。', danger: true, confirmText: '确认移出' });
+          if (!ok) return;
+          try { await App.api.del(`/projects/${pid}/people/${p.id}`); U.toast('已移出'); reload(); } catch (e) { U.toast(e.message, 'error'); }
+        };
+      });
+    }
+
+    // 业务 Tab 配置：需求 / 事务 / 问题三个场景分别配置
+    const TAB_SCENES = [
+      { key: 'requirements', label: '关键需求' },
+      { key: 'transactions', label: '事务跟踪' },
+      { key: 'issues', label: '问题列表' },
+    ];
+    async function renderTabs(box) {
+      const all = await Promise.all(TAB_SCENES.map((s) => App.api.get(`/projects/${pid}/tabs`, { module: s.key }).catch(() => ({ tabs: [] }))));
+      box.innerHTML = `<div class="card">
+        <div class="card-head"><h3>业务 Tab 配置</h3><span class="ch-sub">每个 Tab 对应一种数据类型；总览 Tab 固定在最前</span></div>
+        <div class="card-body">${TAB_SCENES.map((s, i) => `<div style="margin-bottom:14px">
+          <div class="flex" style="margin-bottom:6px"><b>${esc(s.label)}</b>
+            <span class="tiny muted">${(all[i].tabs || []).length} 个 Tab</span>
+            <div class="spacer"></div>
+            <button class="btn btn-sm" data-edit-tabs="${s.key}">${icon('settings')}配置</button></div>
+          <div class="perm-chips">${(all[i].tabs || []).map((t) => `<span class="perm-chip on">${esc(t.name)} · ${t.count || 0}</span>`).join('') || '<span class="tiny muted">未配置 Tab，记录统一在总览查看</span>'}</div>
+        </div>`).join('')}
+          <div class="tiny muted">问题列表的「现场问题 / 实验室问题」已作为默认 Tab 迁移；需求与事务可自行新增，如按客户、按组件、按阶段拆分。</div>
+        </div></div>`;
+      box.querySelectorAll('[data-edit-tabs]').forEach((b) => {
+        b.onclick = () => App.ui.tabConfigDialog({ key: b.dataset.editTabs, label: TAB_SCENES.find((s) => s.key === b.dataset.editTabs).label }, () => App.views.settings(root));
+      });
+    }
+
     async function renderAlerts(box) {
       let data;
       try { data = await App.api.get(`/projects/${pid}/settings`); }
@@ -667,6 +758,12 @@
 
   App.views = App.views || {};
   App.views.users = users;
+  // 独立的项目人员名册页：复用设置页里的渲染逻辑，保证两处口径一致
+  async function people(root) {
+    App.state.settingsTab = 'people';
+    return settings(root);
+  }
+  App.views.people = people;
   App.views.audit = audit;
   App.views.settings = settings;
 })();

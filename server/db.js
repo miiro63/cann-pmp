@@ -366,8 +366,37 @@ CREATE TABLE IF NOT EXISTS project_roles (
   UNIQUE(project_id, name)
 );
 
+-- 项目人员名册：只维护「姓名 / 工号 / 角色」，与系统用户账号（users）完全独立。
+-- 业务记录里的人员可以选择系统用户，也可以是只存在于名册里的人（外包、客户侧对接人等）。
+CREATE TABLE IF NOT EXISTS project_people (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  emp_no TEXT NOT NULL,
+  role_label TEXT,
+  user_id TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(project_id, emp_no)
+);
+
+-- 业务模块的可配置 Tab（数据类型）：需求 / 事务 / 问题 三个场景按场景配置，
+-- 问题原有的「现场 / 实验室」两条会作为默认配置迁移进来。
+CREATE TABLE IF NOT EXISTS module_tabs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  module TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, module, name)
+);
+
 CREATE INDEX IF NOT EXISTS idx_ms_project ON project_milestones(project_id, happen_date);
 CREATE INDEX IF NOT EXISTS idx_prole_project ON project_roles(project_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_people_project ON project_people(project_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_tabs_project ON module_tabs(project_id, module, sort_order);
 CREATE INDEX IF NOT EXISTS idx_req_project ON requirements(project_id, deleted_at, status);
 CREATE INDEX IF NOT EXISTS idx_req_owner ON requirements(project_id, owner_emp_no);
 CREATE INDEX IF NOT EXISTS idx_req_plan ON requirements(project_id, plan_date);
@@ -399,6 +428,11 @@ ensureColumn('project_milestones', 'track', 'track TEXT');
 ensureColumn('project_milestones', 'is_key', 'is_key INTEGER NOT NULL DEFAULT 0');
 // 周报编辑页保存的版式：板块顺序 / 隐藏项 / 各段文字
 ensureColumn('weekly_reports', 'layout_json', "layout_json TEXT NOT NULL DEFAULT ''");
+// 可配置 Tab 的数据类型：需求 / 事务 / 问题三个场景按此列区分，空值视为「未分类」
+for (const t of ['requirements', 'transactions', 'issues']) {
+  ensureColumn(t, 'data_type', 'data_type TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_${t}_dtype ON ${t}(project_id, data_type, deleted_at)`);
+}
 
 function nowISO() {
   return new Date().toISOString();

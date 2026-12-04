@@ -8,6 +8,8 @@
       App.state.listState[module] = {
         page: 1, pageSize: 20, keyword: '', sort: 'created_at', order: 'desc',
         filters: {}, advanced: {}, view: localStorage.getItem(`cann:view:${App.state.user.id}:${module}`) || 'table',
+        // 可配置 Tab：'__overview' 为总览，其余为 Tab 名称
+        tab: localStorage.getItem(`cann:tab:${App.state.user.id}:${module}`) || '__overview',
       };
     }
     return App.state.listState[module];
@@ -40,7 +42,7 @@
     }
     if (params.category) {
       const st0 = stateFor(conf.key);
-      st0.filters.category = params.category;
+      st0.tab = params.category === 'lab' ? '实验室问题' : params.category === 'field' ? '现场问题' : params.category;
       st0.page = 1;
     }
     if (params.status) {
@@ -49,6 +51,13 @@
       st0.page = 1;
     }
     const st = stateFor(conf.key);
+    // 先按 Tab 拉一次数据，保证表单里的「数据类型」下拉有候选值
+    if (conf.tabs && !(App.state.tabs || {})[conf.key]) {
+      try {
+        const pre = await App.api.get(`/projects/${App.state.projectId}/${conf.key}`, { page: 1, pageSize: 20 });
+        App.state.tabs = { ...(App.state.tabs || {}), [conf.key]: pre.tabs || [] };
+      } catch { /* 拉取失败时表单降级为自由输入 */ }
+    }
     const pid = App.state.projectId;
     const access = App.state.access || {};
     const modPerm = (access.modules || {})[conf.key] || {};
@@ -71,14 +80,16 @@
               <div class="drop-action" data-export="csv">${icon('download')}导出 CSV（.csv）</div>
             </div>
           </div>` : ''}
+          ${canCreate ? `<button class="btn" id="btn-import">${icon('download')}表格导入</button>` : ''}
           ${canCreate ? `<button class="btn btn-primary" id="btn-create">${icon('plus')}新增${esc(conf.one)}</button>` : ''}
         </div>
       </div>
 
       <div class="card">
-        ${conf.key === 'issues' ? `<div class="tabs" id="issue-tabs">
-          <button class="tab ${st.filters.category !== 'lab' ? 'active' : ''}" data-cat="field">现场问题<span class="cnt" data-cnt="field">—</span></button>
-          <button class="tab ${st.filters.category === 'lab' ? 'active' : ''}" data-cat="lab">实验室问题<span class="cnt" data-cnt="lab">—</span></button>
+        ${conf.tabs ? `<div class="tabs" id="tab-bar">
+          <button class="tab ${st.tab === '__overview' ? 'active' : ''}" data-tab="__overview">${icon('dashboard')}总览<span class="cnt" data-cnt="__overview">—</span></button>
+          ${(App.state.tabs?.[conf.key] || []).map((t) => `<button class="tab ${st.tab === t.name ? 'active' : ''}" data-tab="${esc(t.name)}">${esc(t.name)}<span class="cnt">${t.count}</span></button>`).join('')}
+          <button class="tab-add" id="tab-config" title="配置 Tab">${icon('plus')}配置</button>
         </div>` : ''}
         <div class="toolbar">
           <div class="tb-search">${icon('search')}<input id="kw" placeholder="${esc(conf.searchPlaceholder)}" value="${esc(st.keyword)}"></div>
@@ -131,9 +142,12 @@
     // events
     root.querySelector('#btn-create').onclick = () => {
       const defaults = { status: conf.statuses[0], priority: 'P2' };
-      if (conf.key === 'issues') defaults.category = st.filters.category === 'lab' ? 'lab' : 'field';
+      if (conf.tabs && st.tab !== '__overview') defaults.data_type = st.tab;
       App.ui.formDrawer(conf, { mode: 'create', defaults, onSaved: () => load() });
     };
+
+    const importBtn = root.querySelector('#btn-import');
+    if (importBtn) importBtn.onclick = () => App.ui.importDialog(conf, () => load());
 
     const exportBtn = root.querySelector('#btn-export');
     if (exportBtn) {
@@ -195,20 +209,26 @@
     const clearK = root.querySelector('[data-clear-k]');
     if (clearK) clearK.onclick = () => { st.keyword = ''; st.page = 1; load(); };
 
-    const tabs = root.querySelectorAll('#issue-tabs .tab');
-    tabs.forEach((t) => {
-      t.onclick = () => {
-        st.filters.category = t.dataset.cat;
-        st.page = 1;
-        render(root, conf, {});
-      };
-    });
+    const tabBar = root.querySelector('#tab-bar');
+    if (tabBar) {
+      tabBar.querySelectorAll('[data-tab]').forEach((t) => {
+        t.onclick = () => {
+          st.tab = t.dataset.tab;
+          st.page = 1;
+          localStorage.setItem(`cann:tab:${App.state.user.id}:${conf.key}`, st.tab);
+          render(root, conf, {});
+        };
+      });
+      const cfg = root.querySelector('#tab-config');
+      if (cfg) cfg.onclick = () => App.ui.tabConfigDialog(conf, () => render(root, conf, {}));
+    }
 
     function buildParams() {
       const params = {
         page: st.page, pageSize: st.pageSize, sort: st.sort, order: st.order,
         keyword: st.keyword || undefined, ...st.filters, ...st.advanced,
       };
+      if (conf.tabs) params.tab = st.tab;
       if (st.view === 'kanban') params.all = 1;
       return params;
     }
@@ -224,10 +244,20 @@
           owners: { ...(App.state.options?.owners || {}), [conf.key]: data.options.owners },
         };
         renderChips(data);
-        if (conf.key === 'issues') {
-          const fieldCnt = data.summary['现场'] || 0;
-          root.querySelectorAll('[data-cnt]').forEach((n) => {
-            n.textContent = n.dataset.cnt === 'field' ? (data.summary.__field ?? '—') : (data.summary.__lab ?? '—');
+        if (conf.tabs) {
+          App.state.tabs = { ...(App.state.tabs || {}), [conf.key]: data.tabs || [] };
+          // 当前 Tab 已被删掉时回退到总览
+          if (st.tab !== '__overview' && !(data.tabs || []).some((t) => t.name === st.tab)) {
+            st.tab = '__overview';
+            localStorage.setItem(`cann:tab:${App.state.user.id}:${conf.key}`, st.tab);
+          }
+          const ov = root.querySelector('[data-cnt="__overview"]');
+          if (ov) ov.textContent = data.summary.__all ?? '—';
+          root.querySelectorAll('#tab-bar [data-tab]').forEach((n) => {
+            if (n.dataset.tab === '__overview') return;
+            const hit = (data.tabs || []).find((t) => t.name === n.dataset.tab);
+            const cnt = n.querySelector('.cnt');
+            if (cnt && hit) cnt.textContent = hit.count;
           });
         }
         if (st.view === 'kanban') renderKanbanView(data); else renderTableView(data);
@@ -273,7 +303,7 @@
         const ec = body.querySelector('#empty-create');
         if (ec) ec.onclick = () => root.querySelector('#btn-create').click();
       } else {
-        body.innerHTML = App.ui.renderTable(conf, items, { sort: st.sort, order: st.order });
+        body.innerHTML = App.ui.renderTable(conf, items, { sort: st.sort, order: st.order, tabs: conf.tabs ? (App.state.tabs?.[conf.key] || []) : null, showTab: conf.tabs && st.tab === '__overview' });
       }
       const pager = App.ui.renderPagination(data.pagination, ({ page, pageSize }) => { st.page = page; st.pageSize = pageSize; load(); });
       const pr = root.querySelector('#pager-root');
@@ -285,6 +315,16 @@
           if (st.sort === th.dataset.sort) st.order = st.order === 'desc' ? 'asc' : 'desc';
           else { st.sort = th.dataset.sort; st.order = 'desc'; }
           load();
+        };
+      });
+      body.querySelectorAll('[data-assign]').forEach((sel) => {
+        sel.onclick = (e) => e.stopPropagation();
+        sel.onchange = async () => {
+          try {
+            await App.api.patch(`/projects/${pid}/tabs/assign`, { module: conf.key, record_id: sel.dataset.assign, data_type: sel.value });
+            U.toast(sel.value ? `已归入「${sel.value}」` : '已设为未归类');
+            load();
+          } catch (err) { U.toast(err.message, 'error'); load(); }
         };
       });
       body.querySelectorAll('[data-act]').forEach((n) => {

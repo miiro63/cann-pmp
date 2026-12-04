@@ -12,6 +12,7 @@ const insightsRoutes = require('./routes/insights');
 const notificationsRoutes = require('./routes/notifications');
 const auditRoutes = require('./routes/audit');
 const applicationsRoutes = require('./routes/applications');
+const importRoutes = require('./routes/imports');
 const { runGlobalScan } = require('./services/alerts');
 const { STATUS, PRIORITIES } = require('./services/business');
 
@@ -35,6 +36,9 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api', applicationsRoutes);
 app.use('/api/projects', projectsRoutes.router);
+// 表格导入：raw body 直接读 xlsx 二进制，绕开 json 解析
+app.use(express.raw({ type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/octet-stream'], limit: '12mb' }));
+app.use('/api/projects/:projectId/import', importRoutes);
 
 for (const module of MODULES) {
   app.use(`/api/projects/:projectId/${module}`, projectMiddleware, buildModuleRouter(module));
