@@ -162,6 +162,160 @@
     return { node, close };
   }
 
+  /**
+   * 可输入下拉（combobox）：弹层采用与原生 select 一致的紧凑列表风格
+   * （行高 30px、选中项灰底白字加粗、悬停浅灰），用来替代浏览器原生 datalist 弹层
+   * ——后者的字号、间距与高亮由浏览器决定，无法统一。
+   * 输入框仍可自由输入新值，候选只做辅助；输入时按关键字过滤。
+   *
+   * @param {HTMLInputElement} input 目标输入框
+   * @param {{ options?: string[], emptyText?: string, onPick?: (value: string) => void }} [opts]
+   * @returns {{ open: () => void, close: () => void, setOptions: (next: string[]) => void } | null}
+   */
+  function combobox(input, { options = [], emptyText = '无匹配项，可直接使用已输入的内容', onPick } = {}) {
+    if (!input || input.dataset.cbox === '1') return null;
+    input.dataset.cbox = '1';
+    input.removeAttribute('list');
+    input.setAttribute('autocomplete', 'off');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'cbox';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.classList.add('cbox-input');
+    const arrow = el('<button type="button" class="cbox-arrow" tabindex="-1" aria-label="展开候选列表">'
+      + '<svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>');
+    wrap.appendChild(arrow);
+
+    let pop = null;
+    let items = [];
+    let hl = -1;
+    const norm = (s) => String(s == null ? '' : s).trim().toLowerCase();
+    const filtered = () => {
+      const kw = norm(input.value);
+      const seen = new Set();
+      return options.filter((o) => {
+        const v = String(o);
+        if (seen.has(v)) return false;
+        seen.add(v);
+        return !kw || norm(v).includes(kw);
+      });
+    };
+
+    // 弹层挂在 body 上用 fixed 定位，避免被弹窗的 overflow 裁掉
+    const place = () => {
+      if (!pop) return;
+      const r = wrap.getBoundingClientRect();
+      const MAX_H = 280;
+      const below = window.innerHeight - r.bottom - 8;
+      const above = r.top - 8;
+      const need = Math.min(pop.scrollHeight || 0, MAX_H);
+      const up = below < need && above > below;
+      pop.style.width = `${r.width}px`;
+      pop.style.left = `${r.left}px`;
+      pop.style.maxHeight = `${Math.max(Math.min(MAX_H, up ? above : below), 120)}px`;
+      pop.style.top = up ? '' : `${r.bottom + 4}px`;
+      pop.style.bottom = up ? `${window.innerHeight - r.top + 4}px` : '';
+    };
+
+    const paint = () => {
+      items = filtered();
+      if (!pop) return;
+      const cur = input.value.trim();
+      if (!items.length) {
+        pop.innerHTML = `<div class="cbox-empty">${esc(emptyText)}</div>`;
+        hl = -1;
+        place();
+        return;
+      }
+      if (hl >= items.length) hl = items.length - 1;
+      pop.innerHTML = items.map((o, i) => {
+        const isSel = String(o) === cur;
+        return `<div class="cbox-opt${i === hl ? ' hl' : ''}${isSel ? ' sel' : ''}" data-i="${i}" role="option" aria-selected="${isSel}">${esc(o)}</div>`;
+      }).join('');
+      place();
+      const node = pop.querySelector('.cbox-opt.hl');
+      if (node && node.scrollIntoView) node.scrollIntoView({ block: 'nearest' });
+    };
+
+    const close = () => {
+      if (!pop) return;
+      pop.remove();
+      pop = null;
+      hl = -1;
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onDocKey, true);
+      window.removeEventListener('scroll', onReflow, true);
+      window.removeEventListener('resize', onReflow);
+      wrap.classList.remove('open');
+    };
+    const open = () => {
+      if (pop) return;
+      pop = el('<div class="cbox-pop" role="listbox"></div>');
+      document.body.appendChild(pop);
+      hl = -1;
+      paint();
+      pop.addEventListener('mousedown', (e) => {
+        const o = e.target.closest('.cbox-opt');
+        if (!o) return;
+        e.preventDefault(); // 阻止输入框失焦，否则 blur 会先关掉弹层
+        pick(items[Number(o.dataset.i)]);
+      });
+      // 鼠标悬停高亮：只切类名不重绘，避免替换节点影响紧随其后的 mousedown
+      pop.addEventListener('mouseover', (e) => {
+        const o = e.target.closest('.cbox-opt');
+        if (!o) return;
+        const i = Number(o.dataset.i);
+        if (i === hl) return;
+        hl = i;
+        pop.querySelectorAll('.cbox-opt').forEach((n) => n.classList.toggle('hl', Number(n.dataset.i) === hl));
+      });
+      document.addEventListener('mousedown', onDocDown, true);
+      document.addEventListener('keydown', onDocKey, true);
+      window.addEventListener('scroll', onReflow, true);
+      window.addEventListener('resize', onReflow);
+      wrap.classList.add('open');
+    };
+    const onDocDown = (e) => { if (!wrap.contains(e.target) && !(pop && pop.contains(e.target))) close(); };
+    const onDocKey = (e) => {
+      if (!pop) return;
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!items.length) return;
+        hl = e.key === 'ArrowDown' ? (hl + 1) % items.length : (hl <= 0 ? items.length - 1 : hl - 1);
+        paint();
+      } else if (e.key === 'Enter' && hl >= 0) {
+        e.preventDefault();
+        pick(items[hl]);
+      }
+    };
+    const onReflow = () => { if (pop) place(); };
+    const pick = (val) => {
+      input.value = val == null ? '' : String(val);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      if (onPick) onPick(input.value);
+      close();
+      input.focus();
+    };
+
+    arrow.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (pop) close(); else { open(); input.focus(); }
+    });
+    input.addEventListener('focus', open);
+    input.addEventListener('click', open);
+    input.addEventListener('input', () => { hl = -1; if (pop) paint(); else open(); });
+    input.addEventListener('blur', () => { setTimeout(close, 120); });
+
+    return {
+      open,
+      close,
+      setOptions(next) { options = Array.isArray(next) ? next : []; if (pop) paint(); },
+    };
+  }
+
   function emptyState(title, desc, action = '', ico = 'req') {
     return `<div class="empty"><div class="e-ico">${icon(ico)}</div><b>${esc(title)}</b><span>${esc(desc)}</span>${action}</div>`;
   }
@@ -233,7 +387,7 @@
 
   App.utils = {
     $, $$, esc, el, pad, fmtDate, fmtDateTime, fmtShort, fromNow, toLocalInput, toLocalDate, fromLocalInput,
-    debounce, icon, avatar, initials, toast, confirmDialog, modal, emptyState, skeletonTable,
+    debounce, icon, avatar, initials, toast, confirmDialog, modal, combobox, emptyState, skeletonTable,
     statusTone, statusBadge, priorityBadge, riskBadge, alertBadge, personCell, pct, download, fetchDownload,
   };
 })();

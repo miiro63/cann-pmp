@@ -158,11 +158,8 @@
         sub: '同一「关键子项目」的节点会画在同一行时间轴上',
         body: `<div class="form-grid">
           <div class="field full"><label>关键子项目<span class="hint">同一子项目占一行时间轴</span></label>
-            <input class="input" id="ms-track" maxlength="40" value="${esc(record?.track || '')}" placeholder="如：通信库优化 / 算子融合 / 版本发布" list="ms-track-list" autocomplete="off">
-            <datalist id="ms-track-list">${trackOptions.map((t) => `<option value="${esc(t)}"></option>`).join('')}</datalist>
-            <div class="ms-track-picks" data-role="track-picks">${trackOptions.length
-              ? `<span class="tiny muted">选择已有子项目：</span>${trackOptions.map((t) => `<button type="button" class="ms-pick" data-track="${esc(t)}">${esc(t)}</button>`).join('')}`
-              : '<span class="tiny muted">暂无历史子项目，直接输入即可</span>'}</div></div>
+            <input class="input" id="ms-track" maxlength="40" value="${esc(record?.track || '')}" placeholder="如：通信库优化 / 算子融合 / 版本发布" autocomplete="off">
+            <div class="tiny muted">${trackOptions.length ? `已有 ${trackOptions.length} 个子项目，点右侧箭头或直接输入即可选择` : '暂无历史子项目，直接输入即可'}</div></div>
           <div class="field full"><label>节点名称<span class="req">*</span></label><input class="input" id="ms-title" maxlength="80" value="${esc(record?.title || '')}" placeholder="如：需求冻结 / 版本转测 / 正式发布"></div>
           <div class="field"><label>节点日期<span class="req">*</span></label><input class="input" type="date" id="ms-date" value="${esc(record?.happen_date || '')}"></div>
           <div class="field"><label>节点状态</label><select class="select" id="ms-status">
@@ -182,17 +179,12 @@
         footer: `<button class="btn" data-x="close">取消</button>${isEdit ? '<button class="btn btn-danger" data-x="del">删除</button>' : ''}<button class="btn btn-primary" data-x="ok">${isEdit ? '保存' : '添加'}</button>`,
         onMount: (node, close) => {
           node.querySelector('[data-x="close"]').onclick = close;
-          // 关键子项目：点选芯片直接填入（输入框仍可自由输入新子项目），不再依赖浏览器原生 datalist 弹层
+          // 关键子项目：可输入下拉（弹层样式与「节点状态」一致），替代浏览器原生 datalist 弹层
           const trackInput = node.querySelector('#ms-track');
-          const picks = node.querySelector('[data-role="track-picks"]');
-          if (picks) {
-            picks.addEventListener('click', (e) => {
-              const b = e.target.closest('.ms-pick');
-              if (!b) return;
-              trackInput.value = b.dataset.track || '';
-              if (!record) { const t = node.querySelector('#ms-title'); if (t) t.focus(); }
-            });
-          }
+          U.combobox(trackInput, {
+            options: trackOptions,
+            onPick: () => { if (!record) { const t = node.querySelector('#ms-title'); if (t) t.focus(); } },
+          });
           const del = node.querySelector('[data-x="del"]');
           if (del) del.onclick = async () => {
             const ok = await U.confirmDialog({ title: '删除时间节点', message: `确认删除「${record.title}」？`, danger: true, confirmText: '确认删除' });

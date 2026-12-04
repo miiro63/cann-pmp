@@ -538,10 +538,29 @@ tr:hover .t-actions { opacity: 1; }
 .input.err, .textarea.err { border-color: #f0a9a9; background: #fffafa; }
 .f-err { font-size: 10.5px; color: var(--red); }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
-/* 关键子项目快捷选择：可视化芯片，不依赖浏览器原生 datalist 弹层 */
-.ms-track-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; }
-.ms-pick { border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 11.5px; border-radius: 12px; padding: 2px 10px; cursor: pointer; transition: all .14s; }
-.ms-pick:hover { border-color: #93b4f5; color: var(--primary); background: var(--primary-soft); }
+/* 可输入下拉（combobox）：弹层与原生 select 弹层同一套观感——紧凑行、悬停浅灰、选中项灰底白字加粗 */
+.cbox { position: relative; display: block; }
+.cbox-input { padding-right: 30px; }
+.cbox-arrow {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 28px; border: 0; background: none; color: #64748b;
+  display: grid; place-items: center; cursor: pointer; border-radius: 0 7px 7px 0;
+}
+.cbox-arrow:hover { color: var(--primary); background: #f5f8fd; }
+.cbox-arrow svg { width: 10px; height: 6px; transition: transform .14s; }
+.cbox.open .cbox-arrow svg { transform: rotate(180deg); }
+.cbox-pop {
+  position: fixed; z-index: 150; background: #fff; border: 1px solid #d8dee9; border-radius: 6px; padding: 3px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .08), 0 12px 28px -10px rgba(15, 23, 42, .28);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.cbox-opt {
+  display: flex; align-items: center; min-height: 30px; padding: 0 10px; border-radius: 4px;
+  font-size: 13px; color: var(--ink); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cbox-opt.hl { background: #f1f5f9; }
+.cbox-opt.sel { background: #6b7280; color: #fff; font-weight: 600; }
+.cbox-opt.sel.hl { background: #59606e; }
+.cbox-empty { padding: 8px 10px; font-size: 12px; color: var(--muted); }
 .form-grid .full { grid-column: 1 / -1; }
 .form-section { margin: 4px 0 14px; font-size: 11px; letter-spacing: 1.2px; color: var(--muted-2); text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
 .form-section::after { content: ""; flex: 1; height: 1px; background: var(--line-2); }
