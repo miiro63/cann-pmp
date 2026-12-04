@@ -145,7 +145,9 @@
       goalView.title = '点击编辑项目目标';
       goalView.onclick = openGoalEditor;
     }
-    body.querySelectorAll('#goal-inline-edit, #btn-goal').forEach((b) => { if (b) b.onclick = openGoalEditor; });
+    // 编辑入口只保留「项目目标」卡片右上角的按钮（顶部重复的那个已删）
+    const goalEditBtn = body.querySelector('#goal-inline-edit');
+    if (goalEditBtn) goalEditBtn.onclick = openGoalEditor;
 
     const milestoneForm = (record) => {
       const isEdit = !!record;
@@ -296,7 +298,6 @@
         <div class="ph-actions">
           ${canImportAny ? `<button class="btn" id="btn-import">${icon('upload')}表格导入</button>` : ''}
           ${canExportAny ? `<button class="btn" id="btn-export-all">${icon('download')}导出项目数据</button>` : ''}
-          ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-goal">${icon('edit')}编辑目标</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-ms">${icon('calendar')}关键事件</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-scan">${icon('alert')}执行预警扫描</button>` : ''}
           ${App.state.access?.canReport ? `<button class="btn btn-primary" id="btn-report">${icon('log')}生成项目周报</button>` : ''}

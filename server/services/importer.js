@@ -18,6 +18,33 @@ const MAX_ROWS = 2000;
 /** 模板里写在数据下方的「填写说明」，解析时按整行忽略 */
 const FILL_NOTE_PREFIX = '填写说明';
 
+// ---------- Excel 统一样式：全表微软雅黑 + 清爽淡蓝表头 ----------
+// ExcelJS 对新单元格默认用 Calibri，导出/模板必须逐格显式指定字体，否则打开就是默认字体。
+const EXCEL_FONT = '微软雅黑';
+const EXCEL_HEAD_FILL = 'FFD6E4F7'; // 清爽淡蓝：比浅到几乎看不见的 EFF6FF 有层次，又不像深蓝那么压人
+const EXCEL_HEAD_TEXT = 'FF1E3A8A';
+const EXCEL_HEAD_BORDER = 'FFB4CBE6';
+const EXCEL_BODY_BORDER = 'FFE1E8F0';
+
+function excelHeadCell(cell) {
+  cell.font = { name: EXCEL_FONT, bold: true, size: 10.5, color: { argb: EXCEL_HEAD_TEXT } };
+  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_HEAD_FILL } };
+  cell.alignment = { vertical: 'middle', horizontal: 'left' };
+  cell.border = {
+    top: { style: 'thin', color: { argb: EXCEL_HEAD_BORDER } }, left: { style: 'thin', color: { argb: EXCEL_HEAD_BORDER } },
+    bottom: { style: 'thin', color: { argb: EXCEL_HEAD_BORDER } }, right: { style: 'thin', color: { argb: EXCEL_HEAD_BORDER } },
+  };
+}
+
+function excelBodyCell(cell) {
+  cell.font = { name: EXCEL_FONT, size: 10 };
+  cell.alignment = { vertical: 'middle' };
+  cell.border = {
+    top: { style: 'thin', color: { argb: EXCEL_BODY_BORDER } }, left: { style: 'thin', color: { argb: EXCEL_BODY_BORDER } },
+    bottom: { style: 'thin', color: { argb: EXCEL_BODY_BORDER } }, right: { style: 'thin', color: { argb: EXCEL_BODY_BORDER } },
+  };
+}
+
 /** Sheet 名称 → 业务模块 */
 const SHEET_MODULES = [
   { key: 'requirements', names: ['关键需求', '需求'], label: '关键需求' },
@@ -393,18 +420,16 @@ const TEMPLATE_SHEETS = [
 async function buildTemplate(projectName) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'CANN 管理平台';
-  const headFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
   for (const s of TEMPLATE_SHEETS) {
     const ws = wb.addWorksheet(s.name.slice(0, 30));
     const cols = SHEET_COLUMNS[s.module];
     ws.columns = cols.map((c) => ({ header: `${c.label}${c.required ? ' *' : ''}`, key: c.key, width: Math.max(12, Math.min(34, c.label.length * 2 + 8)) }));
-    ws.getRow(1).eachCell((cell) => {
-      cell.font = { bold: true, color: { argb: 'FF1E3A8A' } };
-      cell.fill = headFill;
-      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    ws.getRow(1).eachCell((cell) => excelHeadCell(cell));
+    ws.getRow(1).height = 24;
+    s.samples.forEach((sample) => {
+      const r = ws.addRow(sample);
+      r.eachCell({ includeEmpty: true }, (cell) => excelBodyCell(cell));
     });
-    ws.getRow(1).height = 22;
-    s.samples.forEach((sample) => ws.addRow(sample));
     ws.views = [{ state: 'frozen', ySplit: 1 }];
     const tips = [];
     if (s.module !== 'people') {
@@ -417,18 +442,22 @@ async function buildTemplate(projectName) {
     }
     const note = ws.addRow([]);
     note.getCell(1).value = `填写说明：${tips.join('；')}`;
-    note.getCell(1).font = { size: 9, color: { argb: 'FF64748B' } };
+    note.getCell(1).font = { name: EXCEL_FONT, size: 9, color: { argb: 'FF64748B' } };
     note.getCell(1).alignment = { wrapText: true, vertical: 'top' };
     ws.mergeCells(note.number, 1, note.number, cols.length);
     note.height = 42;
   }
   const guide = wb.addWorksheet('填写说明');
   guide.columns = [{ width: 22 }, { width: 90 }];
-  guide.addRow(['Sheet 名称', '对应的业务模块与说明']).font = { bold: true };
+  const guideHead = guide.addRow(['Sheet 名称', '对应的业务模块与说明']);
+  guideHead.height = 24;
+  guideHead.eachCell((cell) => excelHeadCell(cell));
   for (const s of TEMPLATE_SHEETS) {
-    guide.addRow([s.name, s.module === 'people' ? '项目人员名册：姓名 / 工号 / 角色，不涉及系统账号' : `${s.name}数据，导入后可在对应页面按 Tab 查看`]);
+    const r = guide.addRow([s.name, s.module === 'people' ? '项目人员名册：姓名 / 工号 / 角色，不涉及系统账号' : `${s.name}数据，导入后可在对应页面按 Tab 查看`]);
+    r.eachCell({ includeEmpty: true }, (cell) => excelBodyCell(cell));
   }
-  guide.addRow(['注意', `单个 Sheet 最多导入 ${MAX_ROWS} 行；解析失败的行会单独报错，其余行仍然导入`]);
+  const warnRow = guide.addRow(['注意', `单个 Sheet 最多导入 ${MAX_ROWS} 行；解析失败的行会单独报错，其余行仍然导入`]);
+  warnRow.eachCell({ includeEmpty: true }, (cell) => excelBodyCell(cell));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -447,7 +476,6 @@ async function buildExport(projectId, { projectName = '', modules } = {}) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'CANN 项目管理平台';
   wb.created = new Date();
-  const headFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
   const counts = {};
 
   for (const def of SHEET_MODULES) {
@@ -455,12 +483,8 @@ async function buildExport(projectId, { projectName = '', modules } = {}) {
     const cols = SHEET_COLUMNS[def.key];
     const ws = wb.addWorksheet(def.names[0].slice(0, 30));
     ws.columns = cols.map((c) => ({ header: `${c.label}${c.required ? ' *' : ''}`, key: c.key, width: Math.max(12, Math.min(34, c.label.length * 2 + 8)) }));
-    ws.getRow(1).eachCell((cell) => {
-      cell.font = { bold: true, color: { argb: 'FF1E3A8A' } };
-      cell.fill = headFill;
-      cell.alignment = { vertical: 'middle', horizontal: 'left' };
-    });
-    ws.getRow(1).height = 22;
+    ws.getRow(1).eachCell((cell) => excelHeadCell(cell));
+    ws.getRow(1).height = 24;
     ws.views = [{ state: 'frozen', ySplit: 1 }];
 
     let records = [];
@@ -476,7 +500,8 @@ async function buildExport(projectId, { projectName = '', modules } = {}) {
         const v = rec[c.key];
         row[c.key] = v === null || v === undefined ? '' : String(v);
       }
-      ws.addRow(row);
+      const added = ws.addRow(row);
+      added.eachCell({ includeEmpty: true }, (cell) => excelBodyCell(cell));
     }
     counts[def.key] = records.length;
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
@@ -484,19 +509,28 @@ async function buildExport(projectId, { projectName = '', modules } = {}) {
 
   const guide = wb.addWorksheet('填写说明');
   guide.columns = [{ width: 22 }, { width: 96 }];
-  guide.addRow(['Sheet 名称', '内容与说明']).font = { bold: true };
+  const guideHead = guide.addRow(['Sheet 名称', '内容与说明']);
+  guideHead.height = 24;
+  guideHead.eachCell((cell) => excelHeadCell(cell));
   for (const def of SHEET_MODULES) {
     if (!allowed.has(def.key)) continue;
     const n = counts[def.key] || 0;
-    guide.addRow([def.names[0], def.key === 'people'
+    const r = guide.addRow([def.names[0], def.key === 'people'
       ? `项目人员名册（姓名 / 工号 / 角色）共 ${n} 人，不涉及系统登录账号`
       : `${def.label}数据共 ${n} 条，列与导入模板一致`]);
+    r.eachCell({ includeEmpty: true }, (cell) => excelBodyCell(cell));
   }
   guide.addRow([]);
-  guide.addRow(['导出时间', nowISO()]);
-  guide.addRow(['导出范围', '当前项目下所有未删除的记录，不受列表筛选与 Tab 影响']);
-  guide.addRow(['再次导入', '导入按「新增」处理（人员按工号更新），整包原样回灌会产生重复记录；建议只用于备份、跨项目迁移与线下核对']);
-  guide.addRow(['修改后导入', '可直接在导出的文件里增删改行再导入；带 * 的列为必填，日期支持 2026-12-01 / 2026/12/1 / 2026年12月1日']);
+  const tailRows = [
+    ['导出时间', nowISO()],
+    ['导出范围', '当前项目下所有未删除的记录，不受列表筛选与 Tab 影响'],
+    ['再次导入', '导入按「新增」处理（人员按工号更新），整包原样回灌会产生重复记录；建议只用于备份、跨项目迁移与线下核对'],
+    ['修改后导入', '可直接在导出的文件里增删改行再导入；带 * 的列为必填，日期支持 2026-12-01 / 2026/12/1 / 2026年12月1日'],
+  ];
+  for (const t of tailRows) {
+    const r = guide.addRow(t);
+    r.eachCell({ includeEmpty: true }, (cell) => excelBodyCell(cell));
+  }
   guide.getColumn(2).alignment = { wrapText: true, vertical: 'top' };
   return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), counts };
 }
