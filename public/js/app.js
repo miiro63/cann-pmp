@@ -69,11 +69,11 @@
           </div>`).join('')}
         </div>
         <div class="side-foot">
-          <div class="side-user">
+          <button class="side-user" id="side-user" title="账号设置" aria-haspopup="menu">
             ${avatar(s.user.name)}
-            <div style="min-width:0"><div class="u-name">${esc(s.user.name)}</div><div class="u-role">${esc(App.roleText(s.user.role))}</div></div>
-            <button class="u-more" id="side-user-menu" title="账号设置">${icon('settings')}</button>
-          </div>
+            <span class="u-text"><span class="u-name">${esc(s.user.name)}</span><span class="u-role">${esc(App.roleText(s.user.role))}</span></span>
+            ${icon('chevron', 'side-chev')}
+          </button>
         </div>
       </aside>
       <div class="main">
@@ -92,7 +92,6 @@
           </div>
           <div class="top-actions">
             <button class="icon-btn" id="btn-bell" title="消息通知">${icon('bell')}<span class="dot" id="bell-dot" style="display:none">0</span></button>
-            <button class="user-menu" id="user-menu">${avatar(s.user.name)}<span><span class="u-name">${esc(s.user.name)}</span><span class="u-sub">${esc(s.user.emp_no)}</span></span>${icon('chevron')}</button>
           </div>
         </header>
         ${s.project?.status === 'archived' ? `<div style="background:#fffbeb;border-bottom:1px solid #fde68a;color:#92400e;font-size:12px;padding:8px 26px">${icon('alert')} 项目已归档，当前为只读模式：业务数据可查看与导出，新增 / 修改 / 删除操作已被服务端禁止。</div>` : ''}
@@ -174,23 +173,25 @@
       } catch { /* ignore */ }
     };
 
-    const um = $('#user-menu');
-    um.onclick = (e) => {
+    // 账号入口统一放在左下角（与侧边栏同区，右上角只留通知铃铛）
+    const sideUser = $('#side-user');
+    sideUser.onclick = (e) => {
       e.stopPropagation();
-      const existing = document.querySelector('#user-drop');
+      const existing = document.querySelector('#side-user-drop');
       if (existing) { existing.remove(); return; }
-      const menu = U.el(`<div class="dropdown" id="user-drop" style="right:0;left:auto;min-width:238px">
-        <div style="padding:10px 10px 12px;border-bottom:1px solid #eef2f8;display:flex;gap:10px;align-items:center">
+      const menu = U.el(`<div class="dropdown side-user-drop" id="side-user-drop" role="menu">
+        <div class="sud-head">
           ${avatar(App.state.user.name, 'lg')}
-          <div><div style="font-size:13px;font-weight:600">${esc(App.state.user.name)}</div>
-            <div class="tiny muted">${esc(App.state.user.username)} · ${esc(App.state.user.department)}</div></div>
+          <div style="min-width:0"><div class="sud-name">${esc(App.state.user.name)}</div>
+            <div class="sud-meta">${esc(App.state.user.username)} · ${esc(App.state.user.emp_no || '无工号')}</div>
+            <div class="sud-meta">${esc(App.roleText(App.state.user.role))} · ${esc(App.state.user.department || '未设置部门')}</div></div>
         </div>
         <div class="drop-action" data-profile>${icon('users')}个人信息</div>
         <div class="drop-action" data-password>${icon('settings')}修改密码</div>
         <div class="drop-sep"></div>
         <div class="drop-action" data-logout style="color:#cf2b2b">${icon('close')}退出登录</div>
       </div>`);
-      um.parentElement.appendChild(menu);
+      sideUser.parentElement.appendChild(menu);
       menu.onclick = (ev) => ev.stopPropagation();
       menu.querySelector('[data-profile]').onclick = () => { menu.remove(); showProfile(); };
       menu.querySelector('[data-password]').onclick = () => { menu.remove(); showPassword(); };
@@ -202,9 +203,6 @@
         App.start();
       };
     };
-
-    const sideMenu = $('#side-user-menu');
-    if (sideMenu) sideMenu.onclick = () => showProfile();
 
     $('#menu-btn').onclick = () => {
       $('#sidebar').classList.add('open');

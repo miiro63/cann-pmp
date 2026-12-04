@@ -317,15 +317,17 @@ function svgTimeline(timeline) {
 }
 
 function matrixHtml(matrix) {
-  if (!matrix || !matrix.rows.length) return '<p class="empty">项目暂无成员</p>';
+  if (!matrix || !matrix.rows.length) return '<p class="empty">项目人员名册为空</p>';
+  const roster = matrix.source === 'roster';
+  const head = roster ? '项目人员' : '成员';
   const body = matrix.rows.map((r) => `<tr>
     <td class="mx-name"><b>${escapeHtml(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}</td>
     <td class="mono">${escapeHtml(r.emp_no)}</td>
     <td>${escapeHtml(r.department || '—')}</td>
     <td>${r.role_label ? escapeHtml(r.role_label) : '<span class="mx-none">未分配</span>'}</td></tr>`).join('');
-  return `<table class="matrix-table"><thead><tr><th class="mx-name">成员</th><th>工号</th><th>部门</th><th>项目角色</th></tr></thead>
+  return `<table class="matrix-table"><thead><tr><th class="mx-name">${head}</th><th>工号</th><th>部门</th><th>项目角色</th></tr></thead>
     <tbody>${body}</tbody></table>
-    <div class="tiny-note">项目角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」中维护，用于明确分工，不作为工作量考核依据。</div>`;
+    <div class="tiny-note">项目角色由项目管理员、管理员或超级管理员在「项目设置 · 项目人员名册」中维护，用于明确分工，不作为工作量考核依据。</div>`;
 }
 
 /** 模块概览卡：与大盘 KPI 卡同口径 */
@@ -859,12 +861,12 @@ async function weeklyReportExcel(report) {
       ], '下周暂无计划内事项');
     },
     matrix() {
-      section(nextNo(), '项目人员矩阵', '角色由项目管理员、管理员或超级管理员在「项目设置 · 成员与权限」维护');
+      section(nextNo(), '项目人员矩阵', '角色由项目管理员、管理员或超级管理员在「项目设置 · 项目人员名册」维护');
       const matrix = report.memberMatrix || { roles: [], rows: [] };
       if (!matrix.rows.length) {
-        table(['成员', '工号', '部门', '项目角色'], [], '项目暂无成员');
+        table(['项目人员', '工号', '部门', '项目角色'], [], '项目人员名册为空');
       } else {
-        table(['成员', '工号', '部门', '项目角色'],
+        table(['项目人员', '工号', '部门', '项目角色'],
           matrix.rows.map((r) => [r.name + (r.is_lead ? '（负责人）' : ''), r.emp_no, r.department || '—', r.role_label || '未分配']));
       }
       ws.getColumn(4).width = 20;

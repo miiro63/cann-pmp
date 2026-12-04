@@ -94,23 +94,24 @@
       </div>`;
   }
 
-  /** 项目人员矩阵：角色只占一列，角色可就地编辑（三类管理角色） */
+  /** 项目人员矩阵：角色只占一列，角色可就地编辑（数据口径为项目人员名册） */
   function matrixHtml(matrix, canEdit) {
-    if (!matrix || !matrix.rows.length) return U.emptyState('项目暂无成员', '在「项目设置 · 成员与权限」中添加成员并分配项目角色', '', 'users');
+    if (!matrix || !matrix.rows.length) return U.emptyState('项目人员名册为空', '在「项目设置 · 项目人员名册」中登记姓名 / 工号 / 角色，或用「人员管理」Sheet 批量导入', '', 'users');
+    const roster = matrix.source === 'roster';
     return `<div class="mx-wrap"><table class="mx-table">
-      <thead><tr><th>成员</th><th>工号</th><th>部门</th><th>项目角色</th><th class="mx-num">在办</th><th class="mx-num">超期</th></tr></thead>
+      <thead><tr><th>${roster ? '项目人员' : '成员'}</th><th>工号</th><th>部门</th><th>项目角色</th><th class="mx-num">在办</th><th class="mx-num">超期</th></tr></thead>
       <tbody>${matrix.rows.map((r) => `<tr>
-        <td class="mx-name"><b>${esc(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}</td>
+        <td class="mx-name"><b>${esc(r.name)}</b>${r.is_lead ? '<span class="mx-lead">负责人</span>' : ''}${roster && !r.user_id ? '<span class="mx-nouser" title="名册人员，未关联系统账号">名册</span>' : ''}</td>
         <td class="t-mono">${esc(r.emp_no)}</td>
         <td>${esc(r.department || '—')}</td>
         <td>${canEdit
-          ? `<button class="mx-role-btn${r.role_label ? '' : ' is-empty'}" data-role-set="${r.member_id}" data-name="${esc(r.name)}" data-role="${esc(r.role_label || '')}">${esc(r.role_label || '未分配')}${icon('edit')}</button>`
+          ? `<button class="mx-role-btn${r.role_label ? '' : ' is-empty'}" data-role-set="${r.source === 'person' ? r.person_id : r.member_id}" data-role-src="${r.source || 'member'}" data-name="${esc(r.name)}" data-role="${esc(r.role_label || '')}">${esc(r.role_label || '未分配')}${icon('edit')}</button>`
           : (r.role_label ? esc(r.role_label) : '<span class="t-mute">未分配</span>')}</td>
         <td class="mx-num">${r.unfinished}</td>
         <td class="mx-num ${r.overdue ? 'warn' : ''}">${r.overdue}</td>
       </tr>`).join('')}</tbody>
     </table></div>
-    <div class="tiny muted mt8">「在办」为当前未闭环记录数（需求 / 事务 / 问题 / 回溯改进），仅用于协作分工参考，不作为考核依据。${canEdit ? ' 点击角色可直接调整。' : ''}</div>`;
+    <div class="tiny muted mt8">「在办」为当前未闭环记录数（需求 / 事务 / 问题 / 回溯改进），仅用于协作分工参考，不作为考核依据。${canEdit ? ' 点击角色可直接调整。' : ''}${roster ? '' : ' 当前按系统成员展示，维护「项目人员名册」后将切换为名册口径。'}</div>`;
   }
 
   function bindPlanActions(root, pid, plan, canEditPlan) {
@@ -249,9 +250,10 @@
       });
     };
 
-    // 人员矩阵：就地调整成员的项目角色（服务端再次校验权限与角色归属）
+    // 人员矩阵：就地调整项目角色（名册行走名册接口，成员回落到成员接口；服务端再次校验）
     const openRolePicker = (btn) => {
-      const memberId = btn.dataset.roleSet;
+      const rowId = btn.dataset.roleSet;
+      const src = btn.dataset.roleSrc || 'member';
       const who = btn.dataset.name;
       const current = btn.dataset.role;
       const roles = plan.roles || [];
@@ -270,8 +272,10 @@
           node.querySelector('[data-x="close"]').onclick = close;
           node.querySelector('[data-x="ok"]').onclick = async () => {
             const picked = node.querySelector('input[name="rp-role"]:checked');
+            const label = picked ? picked.value : '';
             try {
-              await App.api.patch(`/projects/${pid}/members/${memberId}`, { role_label: picked ? picked.value : '' });
+              if (src === 'person') await App.api.patch(`/projects/${pid}/people/${rowId}`, { role_label: label });
+              else await App.api.patch(`/projects/${pid}/members/${rowId}`, { role_label: label });
               U.toast('项目角色已更新'); close(); refresh();
             } catch (e) { U.toast(e.message, 'error'); }
           };
@@ -415,8 +419,8 @@
       </div>
 
       <div class="card mt12" id="matrix-card">
-        <div class="card-head"><h3>项目人员矩阵</h3><span class="ch-sub">成员分工与当前在办负载</span>
-          <div class="ch-actions"><a class="tiny" href="#/settings">管理成员与角色</a></div></div>
+        <div class="card-head"><h3>项目人员矩阵</h3><span class="ch-sub">${data.memberMatrix?.source === 'roster' ? '名册分工与当前在办负载' : '成员分工与当前在办负载'}</span>
+          <div class="ch-actions"><a class="tiny" href="${App.state.access?.isProjectAdmin ? '#/people' : '#/settings'}">${App.state.access?.isProjectAdmin ? '维护人员名册' : '查看成员与角色'}</a></div></div>
         <div class="card-body">${matrixHtml(data.memberMatrix, !!data.canEditRole)}</div>
       </div>
 

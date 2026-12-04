@@ -650,12 +650,15 @@ test('大盘人员矩阵用单列角色，并附带在办与超期数量', async
   assert.equal(dash.data.canEditRole, true);
   const mx = dash.data.memberMatrix;
   assert.ok(mx && Array.isArray(mx.rows) && mx.rows.length >= 1, '大盘应包含人员矩阵');
+  assert.ok(['roster', 'members'].includes(mx.source), '矩阵应标明数据口径');
   for (const row of mx.rows) {
     assert.ok('role_label' in row, '每行应带单个 role_label 字段');
     assert.ok('unfinished' in row && 'overdue' in row, '大盘矩阵应带在办/超期数量');
-    assert.ok(row.member_id, '应带成员关系 id 以便就地改角色');
+    // 名册行走 person_id，成员回落行走 member_id，两种都必须能定位到具体行以便就地改角色
+    const rowId = row.source === 'person' ? row.person_id : row.member_id;
+    assert.ok(rowId, '应带行 id 以便就地改角色');
   }
-  // 项目管理员可以直接改成员角色
+  // 项目管理员可以直接改角色：名册行走名册接口，成员行走行成员接口
   const pa = new Client();
   await pa.login('sunqian', 'Cann@2024');
   const own = await pa.req('/api/projects');
@@ -663,13 +666,17 @@ test('大盘人员矩阵用单列角色，并附带在办与超期数量', async
   const ownDash = await pa.req(`/api/projects/${ownId}/dashboard`);
   const target = ownDash.data.memberMatrix.rows.find((r) => r.emp_no !== 'C0105');
   if (target) {
+    const isPerson = target.source === 'person';
+    const rowId = isPerson ? target.person_id : target.member_id;
+    const url = isPerson ? `/api/projects/${ownId}/people/${rowId}` : `/api/projects/${ownId}/members/${rowId}`;
     const before = target.role_label || '';
-    const res = await pa.req(`/api/projects/${ownId}/members/${target.member_id}`, { method: 'PATCH', body: { role_label: '开发' } });
+    const res = await pa.req(url, { method: 'PATCH', body: { role_label: '开发' } });
     assert.equal(res.status, 200, JSON.stringify(res.data));
     const after = await pa.req(`/api/projects/${ownId}/dashboard`);
-    assert.equal(after.data.memberMatrix.rows.find((r) => r.member_id === target.member_id).role_label, '开发');
+    const hit = after.data.memberMatrix.rows.find((r) => (isPerson ? r.person_id : r.member_id) === rowId);
+    assert.equal(hit.role_label, '开发');
     // 还原演示项目里原本的角色，避免测试污染演示数据
-    await pa.req(`/api/projects/${ownId}/members/${target.member_id}`, { method: 'PATCH', body: { role_label: before } });
+    await pa.req(url, { method: 'PATCH', body: { role_label: before } });
   }
 });
 

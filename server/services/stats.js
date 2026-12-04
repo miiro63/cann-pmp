@@ -261,14 +261,38 @@ function beijingRange(startDate, endDate) {
 }
 
 /**
- * 项目人员矩阵：行=成员，「角色」只占一列（文字），不再为每个角色开一列。
+ * 项目人员矩阵：行=项目人员名册（project_people），「角色」只占一列。
+ *
+ * 口径以名册为准，而不是系统成员：名册里的人可以没有系统账号（例如只做分工登记的
+ * 现场同事），系统成员也不必都进名册。名册为空的项目（老项目、还没维护过名册）
+ * 回落到原系统成员口径，避免大盘突然变成空表。
+ *
  * 附带的在办 / 超期数量只在大盘使用，周报矩阵不呈现工作量。
  */
 function memberMatrix(projectId, roles) {
-  const members = db.prepare(`SELECT m.id AS member_id, m.user_id, m.role_label, m.role_in_project, m.created_at,
-      u.name, u.emp_no, u.department, u.role
-    FROM project_members m JOIN users u ON u.id=m.user_id
-    WHERE m.project_id=? ORDER BY m.role_in_project DESC, u.name`).all(projectId);
+  const people = db.prepare(`SELECT p.id AS person_id, p.user_id, p.name, p.emp_no, p.role_label,
+      p.sort_order, u.department, u.role
+    FROM project_people p LEFT JOIN users u ON u.id = p.user_id
+    WHERE p.project_id=? ORDER BY p.sort_order ASC, p.name ASC`).all(projectId);
+
+  const useRoster = people.length > 0;
+  const roster = useRoster
+    ? people.map((p) => ({
+      source: 'person', person_id: p.person_id, member_id: null,
+      user_id: p.user_id, name: p.name, emp_no: p.emp_no,
+      department: p.department || '', role_label: p.role_label || '', role_in_project: 'member',
+    }))
+    : db.prepare(`SELECT m.id AS member_id, m.user_id, m.role_label, m.role_in_project,
+        u.name, u.emp_no, u.department, u.role
+      FROM project_members m JOIN users u ON u.id=m.user_id
+      WHERE m.project_id=? ORDER BY m.role_in_project DESC, u.name`).all(projectId)
+      .map((m) => ({
+        source: 'member', person_id: null, member_id: m.member_id,
+        user_id: m.user_id, name: m.name, emp_no: m.emp_no,
+        department: m.department || '', role_label: m.role_label || '', role_in_project: m.role_in_project,
+      }));
+
+  const ownerName = db.prepare('SELECT owner_name FROM projects WHERE id=?').get(projectId)?.owner_name || '';
   const settings = db.prepare('SELECT soon_days FROM project_settings WHERE project_id=?').get(projectId);
   const soonDays = settings?.soon_days ?? 7;
   const now = new Date();
@@ -291,9 +315,11 @@ function memberMatrix(projectId, roles) {
   const imps = db.prepare('SELECT * FROM improvements WHERE project_id=? AND deleted_at IS NULL').all(projectId);
   for (const r of imps) if (!isDone('improvements', r.status)) add(r.owner_emp_no, alertInfo('improvements', r, soonDays, now).level === 'overdue');
 
-  const rows = members.map((m) => {
+  const rows = roster.map((m) => {
     const p = personLoad.get(m.emp_no) || { total: 0, overdue: 0 };
     return {
+      source: m.source,
+      person_id: m.person_id,
       member_id: m.member_id,
       user_id: m.user_id,
       name: m.name,
@@ -301,13 +327,15 @@ function memberMatrix(projectId, roles) {
       department: m.department || '',
       role_label: m.role_label || '',
       role_in_project: m.role_in_project,
-      is_lead: m.role_in_project === 'admin',
+      is_lead: m.role_in_project === 'admin' || (!!ownerName && m.name === ownerName),
       unfinished: p.total,
       overdue: p.overdue,
     };
   });
   return {
     roles: (roles || []).map((r) => r.name),
+    source: useRoster ? 'roster' : 'members',
+    rosterEmpty: !useRoster,
     rows,
     assigned: rows.filter((r) => r.role_label).length,
     total: rows.length,

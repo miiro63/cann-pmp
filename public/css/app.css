@@ -143,13 +143,27 @@ svg.icon { width: 18px; height: 18px; flex: 0 0 auto; }
 .nav-item.active svg { color: #93c5fd; }
 .nav-badge { margin-left: auto; font-size: 10.5px; background: rgba(148, 163, 184, .18); color: #cbd5e1; padding: 0 6px; border-radius: 20px; line-height: 17px; }
 .nav-item.active .nav-badge { background: rgba(96, 165, 250, .25); color: #dbeafe; }
-.side-foot { border-top: 1px solid rgba(148, 163, 184, .14); padding-top: 12px; margin-top: 6px; }
-.side-user { display: flex; align-items: center; gap: 9px; padding: 8px 6px; border-radius: 8px; }
+.side-foot { border-top: 1px solid rgba(148, 163, 184, .14); padding-top: 12px; margin-top: 6px; position: relative; }
+.side-user {
+  display: flex; align-items: center; gap: 9px; padding: 8px 6px; border-radius: 8px; width: 100%;
+  background: none; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer;
+}
+.side-user:hover, .side-user[aria-expanded="true"] { background: rgba(148, 163, 184, .14); }
 .side-user .avatar { width: 30px; height: 30px; }
+.side-user .u-text { min-width: 0; display: flex; flex-direction: column; }
 .side-user .u-name { color: #e2e8f0; font-size: 12.5px; font-weight: 500; line-height: 1.2; }
 .side-user .u-role { color: #7488a3; font-size: 10.5px; }
-.side-user .u-more { margin-left: auto; color: #64748b; background: none; border: 0; padding: 4px; border-radius: 6px; }
-.side-user .u-more:hover { background: rgba(148, 163, 184, .14); color: #fff; }
+.side-user .side-chev { margin-left: auto; width: 14px; height: 14px; color: #64748b; flex: none; }
+/* 放在 .dropdown 之后并抬高优先级：账号菜单从侧栏底部向上展开 */
+.side-foot .dropdown.side-user-drop {
+  top: auto; bottom: calc(100% + 8px); left: 0; right: 0; min-width: 0; animation: popUp .16s ease;
+}
+@keyframes popUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.side-foot .side-user-drop .sud-head {
+  display: flex; gap: 10px; align-items: center; padding: 10px 10px 11px; border-bottom: 1px solid #eef2f8; margin-bottom: 4px;
+}
+.side-foot .side-user-drop .sud-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+.side-foot .side-user-drop .sud-meta { font-size: 10.5px; color: var(--muted); line-height: 1.45; }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -216,10 +230,6 @@ svg.icon { width: 18px; height: 18px; flex: 0 0 auto; }
 }
 .avatar.sm { width: 24px; height: 24px; font-size: 10px; }
 .avatar.lg { width: 44px; height: 44px; font-size: 15px; }
-.user-menu { display: flex; align-items: center; gap: 8px; border: 1px solid transparent; background: none; padding: 4px 6px 4px 4px; border-radius: 9px; }
-.user-menu:hover { background: #f1f5fb; border-color: var(--line); }
-.user-menu .u-name { font-size: 12.5px; font-weight: 500; }
-.user-menu .u-sub { font-size: 10.5px; color: var(--muted); }
 
 .content { padding: 22px 26px 42px; min-width: 0; }
 .page { max-width: 1440px; margin: 0 auto; animation: fadeUp .2s ease; }
@@ -801,15 +811,12 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
   .project-btn .p-name { max-width: 150px; }
   .content { padding: 16px 14px 32px; }
   .topbar { padding: 0 14px; gap: 10px; }
-  .user-menu .u-name, .user-menu .u-sub { display: none; }
   .project-switch { min-width: 0; flex: 1 1 auto; overflow: hidden; }
   .project-btn { padding: 5px 8px; gap: 6px; }
   .project-btn .p-name { max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .top-actions { gap: 2px; flex: none; }
   .top-actions .icon-btn { width: 30px; height: 30px; }
   .top-actions .icon-btn .dot { top: -1px; right: -2px; min-width: 14px; height: 14px; line-height: 14px; font-size: 9px; padding: 0 3px; box-shadow: 0 0 0 1.5px #fff; }
-  .user-menu { padding: 3px 2px; gap: 4px; }
-  .user-menu > svg { display: none; }
   .menu-btn { flex: none; }
   .auth { grid-template-columns: 1fr; }
   .auth-brand { display: none; }
@@ -964,6 +971,7 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .mx-role-btn:hover { border-color: var(--primary); color: var(--primary); background: #f0f6ff; }
 .mx-role-btn.is-empty { color: var(--muted-2); border-style: dashed; }
 .mx-role-btn svg { width: 11px; height: 11px; opacity: .55; }
+.mx-nouser { font-size: 9.5px; color: var(--muted-2); border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; margin-left: 5px; }
 .role-picker { display: flex; flex-wrap: wrap; gap: 8px; }
 .rp-item {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 18px;
