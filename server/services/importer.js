@@ -263,7 +263,11 @@ function validateRow(module, data, ctx) {
   return { record, errors };
 }
 
-/** 解析整个工作簿 */
+/**
+ * 解析整个工作簿
+ * 说明页（填写说明 / 说明 / readme）视为已知但不导入，不计入「未识别工作表」噪音。
+ */
+const GUIDE_SHEET = /^(填写说明|说明|readme|指南)$/i;
 async function parseWorkbook(buffer) {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
@@ -271,11 +275,11 @@ async function parseWorkbook(buffer) {
   for (const ws of wb.worksheets) {
     const name = String(ws.name || '').trim();
     const hit = SHEET_MODULES.find((m) => m.names.some((n) => normHeader(name) === normHeader(n) || normHeader(name).startsWith(normHeader(n))));
-    if (!hit) { sheets.push({ sheet: name, module: null, skipped: true }); continue; }
+    if (!hit) { sheets.push({ sheet: name, module: null, skipped: true, guide: GUIDE_SHEET.test(name) }); continue; }
     const parsed = parseSheet(ws, hit.key);
     sheets.push({ sheet: name, module: hit.key, label: hit.label, ...parsed });
   }
-  const unknown = sheets.filter((s) => s.skipped);
+  const unknown = sheets.filter((s) => s.skipped && !s.guide);
   return { sheets, unknown };
 }
 
@@ -428,7 +432,76 @@ async function buildTemplate(projectName) {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
+/**
+ * 整包导出：把整个项目的业务数据与人员名册导出成一个 xlsx，一个业务一个 Sheet。
+ * 列与导入模板完全一致（同一份 SHEET_COLUMNS），所以「导出 → 离线修改 → 再导入」是闭环的。
+ *
+ * 注意：导入只做新增（人员按工号更新），回导整包会产生重复记录，
+ * 适合做备份、跨项目迁移与线下核对，不适合原样回灌同一个项目。
+ *
+ * @param {string} projectId
+ * @param {{ projectName?: string, modules?: string[] }} opts modules 为允许导出的模块（含 people）
+ */
+async function buildExport(projectId, { projectName = '', modules } = {}) {
+  const allowed = new Set(modules && modules.length ? modules : SHEET_MODULES.map((m) => m.key));
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'CANN 项目管理平台';
+  wb.created = new Date();
+  const headFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
+  const counts = {};
+
+  for (const def of SHEET_MODULES) {
+    if (!allowed.has(def.key)) continue;
+    const cols = SHEET_COLUMNS[def.key];
+    const ws = wb.addWorksheet(def.names[0].slice(0, 30));
+    ws.columns = cols.map((c) => ({ header: `${c.label}${c.required ? ' *' : ''}`, key: c.key, width: Math.max(12, Math.min(34, c.label.length * 2 + 8)) }));
+    ws.getRow(1).eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: 'FF1E3A8A' } };
+      cell.fill = headFill;
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    });
+    ws.getRow(1).height = 22;
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    let records = [];
+    if (def.key === 'people') {
+      records = plan.listPeople(projectId);
+    } else {
+      const table = { requirements: 'requirements', transactions: 'transactions', issues: 'issues', trainings: 'trainings', improvements: 'improvements' }[def.key];
+      records = db.prepare(`SELECT * FROM ${table} WHERE project_id=? AND deleted_at IS NULL ORDER BY created_at ASC, rowid ASC`).all(projectId);
+    }
+    for (const rec of records) {
+      const row = {};
+      for (const c of cols) {
+        const v = rec[c.key];
+        row[c.key] = v === null || v === undefined ? '' : String(v);
+      }
+      ws.addRow(row);
+    }
+    counts[def.key] = records.length;
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
+  }
+
+  const guide = wb.addWorksheet('填写说明');
+  guide.columns = [{ width: 22 }, { width: 96 }];
+  guide.addRow(['Sheet 名称', '内容与说明']).font = { bold: true };
+  for (const def of SHEET_MODULES) {
+    if (!allowed.has(def.key)) continue;
+    const n = counts[def.key] || 0;
+    guide.addRow([def.names[0], def.key === 'people'
+      ? `项目人员名册（姓名 / 工号 / 角色）共 ${n} 人，不涉及系统登录账号`
+      : `${def.label}数据共 ${n} 条，列与导入模板一致`]);
+  }
+  guide.addRow([]);
+  guide.addRow(['导出时间', nowISO()]);
+  guide.addRow(['导出范围', '当前项目下所有未删除的记录，不受列表筛选与 Tab 影响']);
+  guide.addRow(['再次导入', '导入按「新增」处理（人员按工号更新），整包原样回灌会产生重复记录；建议只用于备份、跨项目迁移与线下核对']);
+  guide.addRow(['修改后导入', '可直接在导出的文件里增删改行再导入；带 * 的列为必填，日期支持 2026-12-01 / 2026/12/1 / 2026年12月1日']);
+  guide.getColumn(2).alignment = { wrapText: true, vertical: 'top' };
+  return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), counts };
+}
+
 module.exports = {
   SHEET_MODULES, SHEET_COLUMNS, MAX_ROWS,
-  parseWorkbook, preview, commit, buildTemplate, toDateText, normHeader,
+  parseWorkbook, preview, commit, buildTemplate, buildExport, toDateText, normHeader,
 };

@@ -75,8 +75,14 @@
     });
   }
 
-  /** 表格导入：选文件 → 解析预览 → 确认导入 */
-  function importDialog(conf, onImported) {
+  /**
+   * 表格导入：选文件 → 解析预览 → 确认导入
+   * @param conf       业务模块配置（列表页传入，用于文案；总览整包导入可传 null）
+   * @param onImported 导入完成后的回调
+   * @param opts       { title, sub, hint } 覆盖文案；hint 可含 <a id="imp-exp"> 触发整包导出
+   */
+  function importDialog(conf, onImported, opts) {
+    const o = opts || {};
     let preview = null;
     let fileName = '';
 
@@ -110,8 +116,8 @@
     };
 
     U.modal({
-      title: '表格导入',
-      sub: '按 Sheet 名称识别业务：关键需求 / 事务跟踪 / 问题列表 / 培训 / 负向改进 / 人员管理',
+      title: o.title || '表格导入',
+      sub: o.sub || '按 Sheet 名称识别业务：关键需求 / 事务跟踪 / 问题列表 / 培训 / 负向改进 / 人员管理',
       wide: true,
       body: `<div id="imp-root">
         <div class="imp-zone" id="imp-zone">
@@ -119,7 +125,7 @@
           <b>点击选择或拖拽 .xlsx 文件到这里</b>
           <span>建议先下载模板，按 Sheet 填写后再导入；损坏或格式不符的行会被跳过并提示原因</span>
         </div>
-        <div class="tiny muted" style="margin-top:8px">还没模板？<a href="#" id="imp-tpl">下载导入模板</a> · 人员管理只维护项目人员姓名 / 工号 / 角色，不会创建系统账号</div>
+        <div class="tiny muted" style="margin-top:8px">还没模板？<a href="#" id="imp-tpl">下载导入模板</a> · 人员管理只维护项目人员姓名 / 工号 / 角色，不会创建系统账号${o.hint || ''}</div>
         <div id="imp-result"></div>
       </div>`,
       footer: '<button class="btn" data-x="close">关闭</button><button class="btn btn-primary" data-x="ok" disabled>确认导入</button>',
@@ -131,6 +137,11 @@
         node.querySelector('#imp-tpl').onclick = async (e) => {
           e.preventDefault();
           try { await U.fetchDownload(`/api/projects/${pid()}/import/template`, `${App.state.project?.name || '项目'}-导入模板.xlsx`); } catch (err) { U.toast(err.message, 'error'); }
+        };
+        const expLink = node.querySelector('#imp-exp');
+        if (expLink) expLink.onclick = async (e) => {
+          e.preventDefault();
+          try { await exportProjectData(); } catch (err) { U.toast(err.message, 'error'); }
         };
 
         const pick = async (file) => {
@@ -206,6 +217,15 @@
     });
   }
 
+  /** 整包导出：整个项目数据一个文件、多个 Sheet（列与导入模板一致） */
+  async function exportProjectData() {
+    const name = App.state.project?.name || '项目';
+    const stamp = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    await U.fetchDownload(`/api/projects/${pid()}/import/export`, `${name}-项目数据-${stamp}.xlsx`);
+    U.toast('导出已开始，文件包含各业务 Sheet 与人员名册');
+  }
+
   App.ui.tabConfigDialog = tabConfigDialog;
   App.ui.importDialog = importDialog;
+  App.ui.exportProjectData = exportProjectData;
 })();

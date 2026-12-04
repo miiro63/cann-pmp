@@ -2,9 +2,11 @@
 /**
  * 表格批量导入：
  *   GET  /template   下载导入模板（6 个 Sheet）
+ *   GET  /export     整包导出整个项目数据（6 个 Sheet，列与模板一致，可改后再导入）
  *   POST /parse      上传 xlsx，返回逐行预览（不落库）
  *   POST /commit     带着预览结果确认导入
- * 需要「新增」权限（导入本质是批量新增）；人员管理要求项目管理员权限。
+ * 导入需要「新增」权限（导入本质是批量新增）；人员管理要求项目管理员权限。
+ * 导出按各模块「导出」权限过滤，人员名册仅项目管理员可见。
  */
 const express = require('express');
 const auth = require('../auth');
@@ -20,6 +22,28 @@ router.get('/template', auth.requireAuth, projectMiddleware, async (req, res, ne
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.send(buf);
+  } catch (e) { next(e); }
+});
+
+router.get('/export', auth.requireAuth, projectMiddleware, async (req, res, next) => {
+  try {
+    const modules = importer.SHEET_MODULES
+      .filter((m) => (m.key === 'people' ? req.access.isProjectAdmin : moduleAction(req.access, m.key, 'export')))
+      .map((m) => m.key);
+    if (!modules.length) return res.status(403).json({ error: '没有可导出的数据或权限不足' });
+    const { buffer, counts } = await importer.buildExport(req.project.id, { projectName: req.project.name, modules });
+    const stamp = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const filename = `${req.project.name}-项目数据-${stamp}.xlsx`;
+    auth.writeAudit({
+      user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no,
+      action: 'export', project_id: req.project.id, module: 'import',
+      description: `整包导出项目数据：${importer.SHEET_MODULES.filter((m) => modules.includes(m.key)).map((m) => `${m.label} ${counts[m.key] || 0}`).join('、')}`,
+      ip: req.ip,
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.setHeader('X-Export-Counts', encodeURIComponent(JSON.stringify(counts)));
+    res.send(buffer);
   } catch (e) { next(e); }
 });
 

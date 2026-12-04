@@ -954,6 +954,65 @@ test('表格导入：下载模板、解析预览、确认导入，人员管理�
   assert.equal(unknown.status, 400, '非法文件应返回 400');
 });
 
+test('整包导出：项目总览导出全项目数据（多 Sheet），导出文件可原样回灌预览', async () => {
+  const res = await admin.req(`/api/projects/${projectId}/import/export`, { raw: true });
+  assert.equal(res.status, 200);
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.equal(buf.slice(0, 2).toString(), 'PK', '导出应是 xlsx（zip）');
+
+  // 导出内容与库内数据对账：每个业务 Sheet 的行数 = 该模块未删除记录数
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const names = wb.worksheets.map((w) => w.name);
+  for (const n of ['关键需求', '事务跟踪', '问题列表', '培训', '负向改进', '人员管理', '填写说明']) {
+    assert.ok(names.includes(n), `导出应包含 Sheet「${n}」，实际：${names.join('/')}`);
+  }
+  const countOf = async (module, path) => {
+    const r = await admin.req(`/api/projects/${projectId}/${path}?tab=__overview&pageSize=200`);
+    return (r.data.items || []).length;
+  };
+  const expect = {
+    关键需求: await countOf('requirements', 'requirements'),
+    事务跟踪: await countOf('transactions', 'transactions'),
+    问题列表: await countOf('issues', 'issues'),
+    培训: await countOf('trainings', 'trainings'),
+    负向改进: await countOf('improvements', 'improvements'),
+  };
+  for (const [sheet, n] of Object.entries(expect)) {
+    const ws = wb.getWorksheet(sheet);
+    assert.equal(ws.rowCount - 1, n, `Sheet「${sheet}」行数应等于库内记录数`);
+  }
+  const peopleWs = wb.getWorksheet('人员管理');
+  const people = await admin.req(`/api/projects/${projectId}/people`);
+  assert.equal(peopleWs.rowCount - 1, people.data.people.length, '人员 Sheet 行数应等于名册人数');
+
+  // 表头与导入模板一致，保证「导出 → 修改 → 再导入」闭环
+  const tplRes = await admin.req(`/api/projects/${projectId}/import/template`, { raw: true });
+  const tplWb = new ExcelJS.Workbook();
+  await tplWb.xlsx.load(Buffer.from(await tplRes.arrayBuffer()));
+  for (const sheet of ['关键需求', '事务跟踪', '问题列表', '培训', '负向改进', '人员管理']) {
+    const a = wb.getWorksheet(sheet).getRow(1).values.slice(1).join('|');
+    const b = tplWb.getWorksheet(sheet).getRow(1).values.slice(1).join('|');
+    assert.equal(a, b, `Sheet「${sheet}」表头应与导入模板一致`);
+  }
+
+  // 导出文件原样回灌预览：应全部可导入，且说明页不算「未识别工作表」
+  const native = await fetch(`${base}/api/projects/${projectId}/import/parse`, {
+    method: 'POST',
+    headers: { Cookie: admin.cookie, 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    body: buf,
+  });
+  const preview = await native.json();
+  assert.equal(native.status, 200, JSON.stringify(preview).slice(0, 400));
+  assert.equal(preview.total.invalid, 0, `导出文件回灌不应有错误行：${JSON.stringify(preview.sheets.map((s) => [s.label, s.rows.filter((r) => r.action === 'error').map((r) => r.errors)]))}`);
+  assert.ok(preview.total.rows >= 6, '回灌预览应识别到全部数据行');
+  assert.deepEqual(preview.unknown || [], [], '填写说明页不应算未识别工作表');
+  // 人员按工号判定为「更新」，业务行一律「新增」
+  const peopleSheet = preview.sheets.find((s) => s.module === 'people');
+  assert.ok(peopleSheet.rows.every((r) => r.action === 'update'), '名册人员回灌应判定为更新');
+});
+
 test('清理：自动化测试项目按业务规则归档，不进入活跃项目列表', async () => {
   // 项目含业务数据时删除接口只会归档（防误删保护），因此这里断言的是归档规则生效
   const list = await admin.req('/api/projects');

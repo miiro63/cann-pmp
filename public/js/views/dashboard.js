@@ -287,6 +287,13 @@
 
   async function render(root) {
     const pid = App.state.projectId;
+    const acc = App.state.access || {};
+    const mods = acc.modules || {};
+    const active = App.state.project?.status !== 'archived';
+    // 整包导入：任一模块有「新增」权限或本项目管理员即可（服务端按 Sheet 逐个再校验）
+    const canImportAny = active && (acc.isProjectAdmin || Object.keys(mods).some((k) => mods[k]?.create));
+    // 整包导出：任一模块有导出权限（服务端按 Sheet 过滤，人员名册仅项目管理员）
+    const canExportAny = acc.canExport || acc.isSuper || acc.isProjectAdmin;
     root.innerHTML = `<div class="page">
       <div class="page-head">
         <div class="ph-main">
@@ -295,6 +302,8 @@
           <p>汇总关键需求、事务、问题、回溯改进的运行情况，数据实时来自业务数据库</p>
         </div>
         <div class="ph-actions">
+          ${canImportAny ? `<button class="btn" id="btn-import">${icon('upload')}表格导入</button>` : ''}
+          ${canExportAny ? `<button class="btn" id="btn-export-all">${icon('download')}导出项目数据</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-goal">${icon('edit')}编辑目标</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-ms">${icon('calendar')}关键事件</button>` : ''}
           ${App.state.access?.isProjectAdmin ? `<button class="btn" id="btn-scan">${icon('alert')}执行预警扫描</button>` : ''}
@@ -303,6 +312,19 @@
       </div>
       <div id="dash-body">${U.skeletonTable(10)}</div>
     </div>`;
+
+    const importBtn = root.querySelector('#btn-import');
+    if (importBtn) importBtn.onclick = () => App.ui.importDialog(null, () => render(root), {
+      title: '整包导入项目数据',
+      sub: '一个文件多个 Sheet：关键需求 / 事务跟踪 / 问题列表 / 培训 / 负向改进 / 人员管理；先预览再入库，坏行自动跳过',
+      hint: ' · 想在现有数据上改？<a href="#" id="imp-exp">先导出当前项目数据</a>，改完再导入（导入按新增处理，注意重复）',
+    });
+    const exportBtn = root.querySelector('#btn-export-all');
+    if (exportBtn) exportBtn.onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try { await App.ui.exportProjectData(); } catch (err) { U.toast(err.message, 'error'); } finally { btn.disabled = false; }
+    };
 
     const reportBtn = root.querySelector('#btn-report');
     if (reportBtn) reportBtn.onclick = () => { location.hash = '#/reports'; };
