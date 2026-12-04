@@ -156,8 +156,9 @@
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);
     node.addEventListener('click', (e) => { if (e.target === node) close(); });
-    const btn = $('[data-x="close"]', node);
-    if (btn) btn.onclick = close;
+    // 右上角 × 与页脚「取消 / 关闭」同为 data-x="close"，必须全部绑定：
+    // 只绑 querySelector 命中的第一个会让页脚按钮点击无反应
+    $$('[data-x="close"]', node).forEach((b) => { b.onclick = close; });
     if (onMount) onMount(node, close);
     return { node, close };
   }
