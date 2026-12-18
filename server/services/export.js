@@ -806,15 +806,16 @@ async function weeklyReportEmail(report, opts = {}) {
     const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
     fs.mkdirSync(tmpDir, { recursive: true });
     const outPath = path.join(tmpDir, `${uid()}.png`);
-    await htmlToPng(reportHtml(report, name, { mode: 'png' }), outPath, 4);
+    await htmlToPng(reportHtml(report, name, { mode: 'png' }), outPath, 5);
     const buffer = fs.readFileSync(outPath);
     try { fs.unlinkSync(outPath); } catch { /* ignore */ }
-    // 图片版宽度口径：不写死 100%（14 寸屏与 16 寸屏观感差一倍），也不写死像素（高分屏会糊）。
-    // 用阅读栏宽上限 820px + 100% 自适应，小屏按比例缩、大屏不无限拉宽，文字密度接近 PDF 阅读比例。
+    // 图片版宽度口径：铺满阅读窗口（上限 1500px，兼容 14 寸 3000×2000 / 16 寸高分屏）。
+    // 之前 1000px 上限在 200% 缩放的 14 寸屏上仅占窗口 2/3，看着偏小；加宽到 1500 后接近满窗。
+    // 同时给 img 写上 width="100%" 属性：Outlook 的 Word 引擎对 style 里的百分比宽度支持不稳，属性更可靠。
     const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       body { margin: 0; padding: 0; background: #ffffff; }
-      .mail-wrap { max-width: 1000px; margin: 0 auto; padding: 8px 6px; }
-    </style></head><body><div class="mail-wrap"><p style="margin:0"><img src="cid:report@cann-pmp" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></div></body></html>`;
+      .mail-wrap { max-width: 1500px; margin: 0 auto; padding: 8px 6px; }
+    </style></head><body><div class="mail-wrap"><p style="margin:0"><img src="cid:report@cann-pmp" width="100%" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></div></body></html>`;
     return buildEml({ subject, html, images: [{ cid: 'report@cann-pmp', name: 'report.png', buffer }] });
   }
 
