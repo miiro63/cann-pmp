@@ -381,11 +381,15 @@ function svgStacked(statusChart, { width = 336, height = 156 } = {}) {
   const max = Math.max(1, ...totals);
   const baseY = height - 26;
   const plotH = baseY - 16;
-  const slot = (width - 20) / cats.length;
-  const bw = Math.min(30, slot - 16);
+  // 柱子按「首尾贴边、等距分布」排：第一根贴左、最后一根贴右，柱图整体正好铺满整列宽度，
+  // 不会再因为「柱子在槽位里居中」而在左右各留一大块空白
+  const pad = 10;
+  const slot = (width - pad * 2) / cats.length;
+  const bw = Math.max(16, Math.min(44, slot * 0.5));
+  const step = cats.length > 1 ? (width - pad * 2 - bw) / (cats.length - 1) : 0;
 
   const bars = cats.map((cat, ci) => {
-    const x = 12 + ci * slot + (slot - bw) / 2;
+    const x = cats.length > 1 ? pad + ci * step : (width - bw) / 2;
     let y = baseY;
     const segs = series.map((s, si) => {
       const v = s.values[ci] || 0;
@@ -416,7 +420,9 @@ function riskBars(dist) {
 
 const CN_NO = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
-/** 状态条目：短名整体不折行；长名（如「需求分析与版本接纳」）在「与 / 和 / 及」之后强制折成两行，不会把词拆散 */
+/** 状态条目：短名整体不折行；长名（如「需求分析与版本接纳」）在「与 / 和 / 及」之后强制折成两行，不会把词拆散
+ *  长名占一个两行小块：色块 + 第一段 + 数字在第一行，第二段缩进到与第一段首字对齐（色块宽 + 间距），
+ *  同一行后面的其它条目按顶部对齐，于是都落在第一行而不是被挤到第二行 */
 function statusItem(i) {
   const chars = Array.from(String(i.name == null ? '' : i.name));
   let parts;
@@ -427,8 +433,10 @@ function statusItem(i) {
   } else {
     parts = [chars.join('')];
   }
-  const html = parts.map((t, k) => `<span class="sl-np">${k === 0 ? `<i style="background:${i.color}"></i>` : ''}${escapeHtml(t)}${k === parts.length - 1 ? ` <em>${i.value}</em>` : ''}</span>`).join('<br>');
-  return `<span class="sl-it">${html}</span>`;
+  const sw = `<i style="background:${i.color}"></i>`;
+  // 数字跟第一段走（放在上面一行），第二段只留文字
+  const lines = parts.map((t, k) => `<span class="sl-np${k ? ' sl-l2' : ''}">${k === 0 ? sw : ''}${escapeHtml(t)}${k === 0 ? ` <em>${i.value}</em>` : ''}</span>`);
+  return `<span class="sl-it${parts.length > 1 ? ' sl-multi' : ''}">${lines.join('')}</span>`;
 }
 
 /** 业务状态图例：一种业务一行，写明业务名与各状态数量（关键需求已合并口径） */
@@ -445,14 +453,25 @@ function statusLegend(statusChart) {
  *  左右两卡用表格骨架，同一行的单元格天然等高，避免 weasyprint 的 flex 拉伸不生效导致两边底边参差
  *  @param {{ width?: number, height?: number, boxW?: number }} [opts]
  *         boxW = cb-main 单元格的可用内容宽度（用来算「图例放右侧」时左右各占多少）
+ *         这个值必须按各载体实测出来的单元格内容宽传，不能用 CSS 名义值估：
+ *         weasyprint 的 fixed 表格只认 col 的比例、SVG 又不会自己缩放，
+ *         传大了 SVG 会压进图例列，传小了柱图右侧留白。
+ *         实测值：A4 版面（PDF / 长图）405、712px 版面（Excel 内嵌图）404、1000px 版面（邮件图）692
  */
-function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
-  const sc = charts.statusChart || { groups: [], series: [], categories: [] };
+function chartsBody(charts, { width = 430, height = 176, boxW = 405 } = {}) {
+  const sc = charts.statusChart || { groups: [], series: [] , categories: [] };
   // 图例从柱状图下方挪到右侧：柱状图吃掉腾出来的高度，整张卡片的高度保持不变
-  // 图例列收窄到约 30%（文字长时靠换行），把横向空间尽量让给柱状图
-  const legRatio = 0.25;   // 图例列占 25%，柱状图列占 75%
-  const legW = Math.round(boxW * legRatio);
-  const chartW = Math.max(180, boxW - legW - 8);
+  // 图例列收窄到 25%，柱状图列占 75%；SVG 宽度严格按「列宽 - 2px」生成，
+  // 画宽了会压进图例列（weasyprint 的 SVG 不会自己缩放）
+  const legRatio = 0.25;
+  // 图例列给一个最小像素宽度：窄版（PDF）里「需求分析与 / 开发中 / 已交付」三项要排进同一行
+  const legendColW = Math.max(Math.round(boxW * legRatio), 172);
+  const chartColW = Math.max(180, boxW - legendColW);     // 柱状图列宽（像素）
+  const chartW = chartColW - 2;                            // SVG 严格按列宽画，画宽了会压进图例列
+  // weasyprint 的 fixed 表格只认 col 的「比例」：像素值会被按 table 宽度等比放大，
+  // 所以这里换算成百分比，保证图例列拿到上面算出的宽度
+  const chartPct = ((chartColW / boxW) * 100).toFixed(3);
+  const legendPct = (100 - Number(chartPct)).toFixed(3);
   const chartH = height + 120;   // 120：补回原「柱图 + 下方图例块」的总高，图例挪到右侧后整张卡片高度基本不变
   return `${moduleCards(charts)}
     ${alertCards(charts)}
@@ -460,7 +479,7 @@ function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
       <td class="cb-main">
         <div class="chart-title">业务状态分布</div>
         <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
-        <table class="chart-split${boxW >= 600 ? ' narrow' : ''}"><colgroup><col class="cs-col-chart"><col class="cs-col-legend"></colgroup><tr>
+        <table class="chart-split narrow"><colgroup><col class="cs-col-chart" style="width:${chartPct}%"><col class="cs-col-legend" style="width:${legendPct}%"></colgroup><tr>
           <td class="cs-chart">${svgStacked(sc, { width: chartW, height: chartH })}</td>
           <td class="cs-legend">${statusLegend(charts.statusChart)}</td>
         </tr></table>
@@ -551,9 +570,12 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col .chart-split .sl-row > b { display: block; width: auto; }
     .chart-2col .chart-split .sl-items { display: inline; }
     /* 图例条目按「行内文字」排，长名称（如「需求分析与版本接纳」）随列宽在字间断行，不会整条被挤到下一行 */
-    /* 条目按行内流排：.sl-it 可换行，内部 .sl-np 是不可拆的小段（短名整段、长名按语义切成两段） */
-    .chart-2col .chart-split .sl-items .sl-it { display: inline; white-space: normal; margin-right: 4px; }
-    .chart-2col .chart-split .sl-items .sl-np { display: inline-block; white-space: nowrap; margin-right: 0; }
+    /* 条目按「两行小块」排：.sl-it 是 inline-block + 顶部对齐，长名的第二行只影响块内，
+       后面的条目仍贴着第一行的顶部 → 「开发中 / 已交付」与「需求分析与」的第一行对齐 */
+    .chart-2col .chart-split .sl-items .sl-it { display: inline-block; vertical-align: top; white-space: nowrap; margin-right: 2px; }
+    .chart-2col .chart-split .sl-items .sl-np { display: block; white-space: nowrap; margin-right: 0; }
+    /* 长名第二行缩进一个色块的宽度（7px + 2px 间距），首字与第一行首字对齐 */
+    .chart-2col .chart-split .sl-items .sl-np.sl-l2 { padding-left: 9px; }
     .chart-2col .chart-split .sl-items span i { margin-right: 2px; vertical-align: -1px; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 8.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
@@ -645,7 +667,7 @@ function reportHtml(report, projectName, opts = {}) {
     goal: () => (r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'),
     summary: () => (r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'),
     timeline: () => (mi && mi.timeline ? mailFig(mi.timeline) : svgTimeline(r.timeline || { tracks: [], total: 0 }, tlW ? { width: tlW } : {})),
-    charts: () => (mi && mi.charts ? mailFig(mi.charts) : chartsBody(charts, { boxW: 446 })),
+    charts: () => (mi && mi.charts ? mailFig(mi.charts) : chartsBody(charts, { boxW: 405 })),
     // 关键风险只保留一句话概述，完整清单在「其他详细事项 · 风险明细」
     risks: () => `<div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>`,
     details: () => `
@@ -1012,7 +1034,7 @@ ${figs}
     images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   if (!layout.hidden.includes('charts')) {
-    const img = await sectionImage(chartsBody(charts, { height: 186, boxW: 738 }), { width: MAIL_FIG_W, height: 8000, scale: 4, fullWidth: true });
+    const img = await sectionImage(chartsBody(charts, { height: 186, boxW: 692 }), { width: MAIL_FIG_W, height: 8000, scale: 4, fullWidth: true });
     images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   let html = reportHtml(report, name, {
@@ -1161,7 +1183,7 @@ async function weeklyReportExcel(report) {
     },
     async charts() {
       section(nextNo(), '数据图表', '模块概览、告警、业务状态分布、优先级与风险分布；与 PDF 同一张图');
-      await imageRow(await sectionImage(chartsBody(charts, { height: 186, boxW: 450 }), { width: 712 }));
+      await imageRow(await sectionImage(chartsBody(charts, { height: 186, boxW: 404 }), { width: 712 }));
     },
     risks() {
       section(nextNo(), '关键风险');

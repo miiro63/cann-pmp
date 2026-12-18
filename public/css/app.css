@@ -739,8 +739,10 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rp-split-legend .rp-sl-row { display: block; font-size: 9.5px; color: var(--muted); line-height: 1.55; }
 .rp-split-legend .rp-sl-row > b { display: block; width: auto; font-weight: 600; color: var(--ink-2); }
 .rp-split-legend .rp-sl-items { display: inline; }
-.rp-split-legend .rp-sl-items .rp-sl-it { display: inline; margin-right: 5px; }
-.rp-split-legend .rp-sl-items .rp-sl-np { display: inline-block; white-space: nowrap; margin-right: 0; }
+.rp-split-legend .rp-sl-items .rp-sl-it { display: inline-block; vertical-align: top; margin-right: 2px; white-space: nowrap; }
+.rp-split-legend .rp-sl-items .rp-sl-np { display: block; white-space: nowrap; margin-right: 0; }
+/* 长名第二行缩进一个色块宽度（7px + 2px），首字与第一行首字对齐 */
+.rp-split-legend .rp-sl-items .rp-sl-np.rp-sl-l2 { padding-left: 9px; }
 .rp-split-legend .rp-sl-items i { margin-right: 2px; }
 .rp-sl-row { display: flex; align-items: baseline; gap: 6px; font-size: 10px; color: var(--muted); line-height: 1.7; }
 .rp-sl-row > b { flex: 0 0 48px; font-weight: 600; color: var(--ink-2); }

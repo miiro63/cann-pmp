@@ -94,10 +94,13 @@
     const max = Math.max(1, ...totals);
     const baseY = height - 26;
     const plotH = baseY - 16;
-    const slot = (width - 20) / cats.length;
-    const bw = Math.min(30, slot - 16);
+    // 柱子按「首尾贴边、等距分布」排：第一根贴左、最后一根贴右，柱图整体正好铺满整列宽度
+    const pad = 10;
+    const slot = (width - pad * 2) / cats.length;
+    const bw = Math.max(16, Math.min(44, slot * 0.5));
+    const step = cats.length > 1 ? (width - pad * 2 - bw) / (cats.length - 1) : 0;
     const bars = cats.map((cat, ci) => {
-      const x = 12 + ci * slot + (slot - bw) / 2;
+      const x = cats.length > 1 ? pad + ci * step : (width - bw) / 2;
       let y = baseY;
       const segs = series.map((s, si) => {
         const v = s.values[ci] || 0;
@@ -129,8 +132,10 @@
       } else {
         parts = [chars.join('')];
       }
-      const html = parts.map((t, k) => `<span class="rp-sl-np">${k === 0 ? `<i style="background:${i.color}"></i>` : ''}${esc(t)}${k === parts.length - 1 ? ` <em>${i.value}</em>` : ''}</span>`).join('<br>');
-      return `<span class="rp-sl-it">${html}</span>`;
+      const sw = `<i style="background:${i.color}"></i>`;
+      // 数字跟第一段走（放在上面一行），第二段只留文字并缩进一个色块宽度，首字与第一段首字对齐
+      const lines = parts.map((t, k) => `<span class="rp-sl-np${k ? ' rp-sl-l2' : ''}">${k === 0 ? sw : ''}${esc(t)}${k === 0 ? ` <em>${i.value}</em>` : ''}</span>`);
+      return `<span class="rp-sl-it${parts.length > 1 ? ' rp-sl-multi' : ''}">${lines.join('')}</span>`;
     };
     return `<div class="rp-sl-rows">${groups.map((g) => `<div class="rp-sl-row">
       <b>${esc(g.label)}</b>
@@ -325,11 +330,21 @@
     </div>`;
   }
 
-  /** 业务状态分布：柱图按容器实际可用宽度渲染（SVG 宽度不会随 CSS 缩放，固定像素会留白或溢出） */
+  /** 业务状态分布：柱图按容器实际可用宽度渲染（SVG 宽度不会随 CSS 缩放，固定像素会留白或溢出）
+   *  监听容器尺寸变化重画：窗口缩放 / 侧栏折叠后柱图要跟着铺满左列，不能停在旧宽度留一条空白 */
   function mountSplitChart(scope, statusChart) {
     scope.querySelectorAll('.rp-split-chart[data-rp-split]').forEach((box) => {
-      const w = Math.max(200, Math.round(box.clientWidth - 2));
-      box.innerHTML = svgStacked(statusChart, w, 310);
+      const draw = () => {
+        const w = Math.max(200, Math.round(box.clientWidth - 2));
+        if (box.dataset.rpW === String(w)) return;
+        box.dataset.rpW = String(w);
+        box.innerHTML = svgStacked(statusChart, w, 310);
+      };
+      draw();
+      if (typeof ResizeObserver === 'undefined') return;
+      if (box._rpRO) box._rpRO.disconnect();
+      box._rpRO = new ResizeObserver(draw);
+      box._rpRO.observe(box);
     });
   }
 
