@@ -416,13 +416,28 @@ function riskBars(dist) {
 
 const CN_NO = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
+/** 状态条目：短名整体不折行；长名（如「需求分析与版本接纳」）在「与 / 和 / 及」之后强制折成两行，不会把词拆散 */
+function statusItem(i) {
+  const chars = Array.from(String(i.name == null ? '' : i.name));
+  let parts;
+  if (chars.length >= 8) {
+    let cut = chars.findIndex((c, idx) => idx >= 3 && (c === '与' || c === '和' || c === '及' || c === '、'));
+    cut = cut >= 3 ? cut + 1 : 5;
+    parts = [chars.slice(0, cut).join(''), chars.slice(cut).join('')];
+  } else {
+    parts = [chars.join('')];
+  }
+  const html = parts.map((t, k) => `<span class="sl-np">${k === 0 ? `<i style="background:${i.color}"></i>` : ''}${escapeHtml(t)}${k === parts.length - 1 ? ` <em>${i.value}</em>` : ''}</span>`).join('<br>');
+  return `<span class="sl-it">${html}</span>`;
+}
+
 /** 业务状态图例：一种业务一行，写明业务名与各状态数量（关键需求已合并口径） */
 function statusLegend(statusChart) {
   const groups = (statusChart && statusChart.groups) || [];
   if (!groups.length) return '';
   return `<div class="sl-rows">${groups.map((g) => `<div class="sl-row">
       <b>${escapeHtml(g.label)}</b>
-      <span class="sl-items">${g.items.map((i) => `<span><i style="background:${i.color}"></i>${escapeHtml(i.name)} <em>${i.value}</em></span>`).join('')}</span>
+      <span class="sl-items">${g.items.map(statusItem).join('')}</span>
     </div>`).join('')}</div>`;
 }
 
@@ -435,7 +450,7 @@ function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
   const sc = charts.statusChart || { groups: [], series: [], categories: [] };
   // 图例从柱状图下方挪到右侧：柱状图吃掉腾出来的高度，整张卡片的高度保持不变
   // 图例列收窄到约 30%（文字长时靠换行），把横向空间尽量让给柱状图
-  const legRatio = 0.27;   // 图例列占 27%，柱状图列占 73%
+  const legRatio = 0.25;   // 图例列占 25%，柱状图列占 75%
   const legW = Math.round(boxW * legRatio);
   const chartW = Math.max(180, boxW - legW - 8);
   const chartH = height + 120;   // 120：补回原「柱图 + 下方图例块」的总高，图例挪到右侧后整张卡片高度基本不变
@@ -446,7 +461,7 @@ function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
         <div class="chart-title">业务状态分布</div>
         <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
         <table class="chart-split${boxW >= 600 ? ' narrow' : ''}"><colgroup><col class="cs-col-chart"><col class="cs-col-legend"></colgroup><tr>
-          <td class="cs-chart">${svgStacked(sc, { width: Math.min(width, chartW), height: chartH })}</td>
+          <td class="cs-chart">${svgStacked(sc, { width: chartW, height: chartH })}</td>
           <td class="cs-legend">${statusLegend(charts.statusChart)}</td>
         </tr></table>
       </td>
@@ -525,8 +540,8 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col .chart-split td { padding: 0; border: 0; background: transparent; vertical-align: middle; }
     /* fixed 布局下首列没有 col 宽度，weasyprint 会把它撑成「内容宽」，导致图例列没被收窄 → 用 colgroup 钉死两列 */
     /* 列宽（百分比，两列合计 100%）：柱状图占 73%，图例收窄到 27%（长文字自动换行） */
-    .chart-2col .chart-split col.cs-col-chart { width: 73%; }
-    .chart-2col .chart-split col.cs-col-legend { width: 27%; }
+    .chart-2col .chart-split col.cs-col-chart { width: 75%; }
+    .chart-2col .chart-split col.cs-col-legend { width: 25%; }
     .chart-2col .chart-split td.cs-legend { padding-left: 8px; }
     .chart-2col .chart-split .sl-rows { margin-top: 0; border-top: 0; padding-top: 0; }
     /* 图例列较窄：字号小一档，业务名独占一行，状态条目按列宽自然折行 */
@@ -535,8 +550,11 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col .chart-split.narrow .sl-row { font-size: 6.6pt; line-height: 1.45; }
     .chart-2col .chart-split .sl-row > b { display: block; width: auto; }
     .chart-2col .chart-split .sl-items { display: inline; }
-    .chart-2col .chart-split .sl-items span { display: inline-block; white-space: normal; max-width: 100%; margin-right: 4px; overflow-wrap: anywhere; }
-    .chart-2col .chart-split .sl-items span i { margin-right: 2px; }
+    /* 图例条目按「行内文字」排，长名称（如「需求分析与版本接纳」）随列宽在字间断行，不会整条被挤到下一行 */
+    /* 条目按行内流排：.sl-it 可换行，内部 .sl-np 是不可拆的小段（短名整段、长名按语义切成两段） */
+    .chart-2col .chart-split .sl-items .sl-it { display: inline; white-space: normal; margin-right: 4px; }
+    .chart-2col .chart-split .sl-items .sl-np { display: inline-block; white-space: nowrap; margin-right: 0; }
+    .chart-2col .chart-split .sl-items span i { margin-right: 2px; vertical-align: -1px; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 8.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
     .risk-bars { font-size: 9.2pt; }

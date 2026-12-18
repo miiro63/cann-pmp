@@ -113,13 +113,28 @@
     return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block">${bars}</svg>`;
   }
 
-  /** 业务状态图例：一种业务一行，写明业务名与各状态数量 */
+  /** 业务状态图例：一种业务一行，写明业务名与各状态数量
+   *  条目按行内流排：短名整体不折行；长名（如「需求分析与版本接纳」）在「与 / 和 / 及」之后切段，
+   *  窄列里只在此断行，不会把词拆散（与导出侧 statusItem 同一套口径） */
   function statusLegend(statusChart) {
     const groups = (statusChart && statusChart.groups) || [];
     if (!groups.length) return '';
+    const item = (i) => {
+      const chars = Array.from(String(i.name == null ? '' : i.name));
+      let parts;
+      if (chars.length >= 8) {
+        let cut = chars.findIndex((c, idx) => idx >= 3 && (c === '与' || c === '和' || c === '及' || c === '、'));
+        cut = cut >= 3 ? cut + 1 : 5;
+        parts = [chars.slice(0, cut).join(''), chars.slice(cut).join('')];
+      } else {
+        parts = [chars.join('')];
+      }
+      const html = parts.map((t, k) => `<span class="rp-sl-np">${k === 0 ? `<i style="background:${i.color}"></i>` : ''}${esc(t)}${k === parts.length - 1 ? ` <em>${i.value}</em>` : ''}</span>`).join('<br>');
+      return `<span class="rp-sl-it">${html}</span>`;
+    };
     return `<div class="rp-sl-rows">${groups.map((g) => `<div class="rp-sl-row">
       <b>${esc(g.label)}</b>
-      <span class="rp-sl-items">${g.items.map((i) => `<span><i style="background:${i.color}"></i>${esc(i.name)} <em>${i.value}</em></span>`).join('')}</span>
+      <span class="rp-sl-items">${g.items.map(item).join('')}</span>
     </div>`).join('')}</div>`;
   }
 
