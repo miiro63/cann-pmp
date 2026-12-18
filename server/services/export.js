@@ -539,8 +539,9 @@ function reportCss(png) {
   return `${png ? PAGE_PNG : PAGE_PDF}\n${REPORT_CSS_BODY}`;
 }
 
-// 邮件正文里的图按「固定显示像素」排版：字比正文小一号（约 10.4px），不会压过 14pt 的小标题
-const MAIL_FIG_W = 640;
+// 邮件正文里的图：显示宽度随正文栏（约 988px），图内字号特意缩小一档，
+// 这样字不压过 14pt 的板块标题，但图的版面大小不受影响
+const MAIL_FIG_W = 988;
 // 邮件正文里的图（显示宽 640px）字号：比正文小一号，绝不压过小标题（正文 11pt / 小标题 14pt）
 const MAIL_FIG_CSS = `.mod-num { font-size: 12pt; } .ac-num { font-size: 11pt; } .chart-title { font-size: 8pt; }
     .mod-name, .ac-label, .chart-note, .legend, .risk-bars, .tl-legend, .stack-legend, .sl-row { font-size: 7.6pt; }
@@ -720,7 +721,7 @@ const MAIL_CSS = `
     body, h1, h2, h3, th, td, p, span, div, li {
       font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     }
-    body { max-width: 820px; margin: 0 auto; padding: 10px 6px; }
+    body { max-width: 1000px; margin: 0 auto; padding: 10px 6px; }
     .goal { background: #f5f8ff; }
     .mail-fig { margin: 4px 0; }
 `;
@@ -812,7 +813,7 @@ async function weeklyReportEmail(report, opts = {}) {
     // 用阅读栏宽上限 820px + 100% 自适应，小屏按比例缩、大屏不无限拉宽，文字密度接近 PDF 阅读比例。
     const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       body { margin: 0; padding: 0; background: #ffffff; }
-      .mail-wrap { max-width: 820px; margin: 0 auto; padding: 8px 6px; }
+      .mail-wrap { max-width: 1000px; margin: 0 auto; padding: 8px 6px; }
     </style></head><body><div class="mail-wrap"><p style="margin:0"><img src="cid:report@cann-pmp" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></div></body></html>`;
     return buildEml({ subject, html, images: [{ cid: 'report@cann-pmp', name: 'report.png', buffer }] });
   }
@@ -837,11 +838,11 @@ async function weeklyReportEmail(report, opts = {}) {
   });
   // <section> 在部分邮件客户端属未知标签，换成 div（样式类不变，观感一致）
   html = html.replace(/<section class="sec/g, '<div class="sec').replace(/<\/section>/g, '</div>');
-  // 正文版图片：固定 640px 显示（高分屏由 4 倍像素保清晰），随邮件正文栏居中，不随窗口宽度变形
+  // 正文版图片：保持原来的大小（铺满正文栏 ~988px），4 倍像素保证高分屏清晰；仅是图内字号缩小
   html = html.replace(/<img src="cid:timeline@cann-pmp"[^>]*>/,
-    `<img src="cid:timeline@cann-pmp" alt="" width="640" style="display:block;margin:0 auto;width:640px;max-width:100%;height:auto;border:0">`);
+    `<img src="cid:timeline@cann-pmp" alt="" width="${MAIL_FIG_W}" style="display:block;margin:0 auto;width:100%;max-width:${MAIL_FIG_W}px;height:auto;border:0">`);
   html = html.replace(/<img src="cid:charts@cann-pmp"[^>]*>/,
-    `<img src="cid:charts@cann-pmp" alt="" width="640" style="display:block;margin:0 auto;width:640px;max-width:100%;height:auto;border:0">`);
+    `<img src="cid:charts@cann-pmp" alt="" width="${MAIL_FIG_W}" style="display:block;margin:0 auto;width:100%;max-width:${MAIL_FIG_W}px;height:auto;border:0">`);
   html = html.replace('</style>', `${MAIL_CSS}</style>`);
   return buildEml({ subject, html, images });
 }
