@@ -335,7 +335,7 @@
         <div class="rpe-bar-main">
           <div class="crumb"><a href="#/reports">项目周报</a> · <b>编辑</b></div>
           <div class="rpe-bar-title">${esc(r.project.name)}周报 <span>v${meta.version}</span></div>
-          <div class="rpe-bar-meta">${esc(meta.period_start)} ~ ${esc(meta.period_end)} · 直接修改文字；板块标题右侧可上移 / 下移 / 隐藏；导出的 PDF / Excel / PNG 长图与本页一致</div>
+          <div class="rpe-bar-meta">${esc(meta.period_start)} ~ ${esc(meta.period_end)} · 直接修改文字；板块标题右侧可上移 / 下移 / 隐藏；导出的 PDF / Excel / PNG 长图 / 邮件与本页一致</div>
         </div>
         <div class="rpe-bar-actions">
           <button class="btn btn-sm" id="rpe-back">返回列表</button>
@@ -343,6 +343,7 @@
           <button class="btn btn-sm" id="rpe-save">保存</button>
           <button class="btn btn-sm" id="rpe-xlsx">导出 Excel</button>
           <button class="btn btn-sm" id="rpe-png">导出 PNG 长图</button>
+          <button class="btn btn-sm" id="rpe-eml" title="生成 .eml 邮件文件，用 Outlook 打开后可填写收件人并直接发送">邮件导出</button>
           <button class="btn btn-sm btn-primary" id="rpe-pdf">导出 PDF</button>
         </div>
       </div>
@@ -436,10 +437,12 @@
     root.querySelector('#rpe-pdf').onclick = () => exportAs('pdf');
     root.querySelector('#rpe-xlsx').onclick = () => exportAs('xlsx');
     root.querySelector('#rpe-png').onclick = () => exportAs('png');
+    root.querySelector('#rpe-eml').onclick = () => exportAs('eml');
     if (!canDownload) {
       root.querySelector('#rpe-pdf').disabled = true;
       root.querySelector('#rpe-xlsx').disabled = true;
       root.querySelector('#rpe-png').disabled = true;
+      root.querySelector('#rpe-eml').disabled = true;
       root.querySelector('#rpe-pdf').title = '仅超级管理员、管理员与项目管理员可导出';
     }
     root.querySelector('#rpe-reset').onclick = async () => {
@@ -474,7 +477,7 @@
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><h3>历史周报</h3><span class="ch-sub">点「导出周报」进入编辑页，可调整文字、板块顺序与取舍后导出 PDF / Excel / PNG 长图</span></div>
+        <div class="card-head"><h3>历史周报</h3><span class="ch-sub">点「导出周报」进入编辑页，可调整文字、板块顺序与取舍后导出 PDF / Excel / PNG 长图 / 邮件（.eml）</span></div>
         <div id="report-list">${U.skeletonTable(5)}</div>
       </div>
     </div>`;

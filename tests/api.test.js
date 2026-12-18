@@ -171,6 +171,58 @@ test('周报统计与 PDF 导出', async () => {
   assert.match(res.headers.get('content-type') || '', /pdf/);
 });
 
+test('周报邮件导出：.eml 收发件人为空、主题【请阅】、正文与网页一致且图表内嵌', async () => {
+  const def = await admin.req(`/api/projects/${projectId}/reports/default-period`);
+  assert.equal(def.status, 200);
+  const created = await admin.req(`/api/projects/${projectId}/reports`, {
+    method: 'POST', body: { start: def.data.start, end: def.data.end, summary: '邮件导出测试周报' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const reportId = created.data.id;
+
+  const res = await admin.req(`/api/projects/${projectId}/reports/${reportId}/download?format=eml`, { raw: true });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') || '', /message\/rfc822/);
+  assert.match(res.headers.get('content-disposition') || '', /\.eml/);
+  const raw = Buffer.from(await res.arrayBuffer());
+  const text = raw.toString('utf8');
+  const head = text.slice(0, text.indexOf('\r\n\r\n'));
+
+  // 头：收发件人留空；带 X-Unsent，Outlook 打开即为可发送的邮件；主题按 RFC 2047 编码
+  assert.match(head, /^From: *\r?$/m, '发件人应为空');
+  assert.match(head, /^To: *\r?$/m, '收件人应为空');
+  assert.match(head, /^X-Unsent: 1\r?$/m, '应带 X-Unsent，Outlook 打开即可填收件人直接发送');
+  assert.match(head, /^MIME-Version: 1\.0\r?$/m);
+  assert.match(head, /Content-Type: multipart\/related; type="text\/html"; boundary="[^"]+"/);
+  const subjMatch = head.match(/^Subject: ([\s\S]*?)\r?\n(?=[A-Za-z-]+:)/m);
+  assert.ok(subjMatch, '应有 Subject 头');
+  const subject = subjMatch[1].split(/\r?\n /).map((w) => Buffer.from(w.replace(/=\?UTF-8\?B\?|\?=/g, ''), 'base64').toString('utf8')).join('');
+  assert.match(subject, /^【请阅】.+周报（\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2}）$/);
+  assert.ok(subject.includes(`${def.data.start} ~ ${def.data.end}`), '主题应包含统计周期');
+
+  // 内嵌图片：时间轴与图表各一张 PNG，用 CID 引用
+  assert.equal((text.match(/Content-ID: <timeline@cann-pmp>/g) || []).length, 1, '应有时间轴图片');
+  assert.equal((text.match(/Content-ID: <charts@cann-pmp>/g) || []).length, 1, '应有图表图片');
+  assert.ok(text.includes('Content-Type: image/png'), '图片应为 PNG（Outlook 不渲染 SVG）');
+
+  // 正文 HTML：与网页周报同一套内容与板块，且不含 SVG
+  const boundary = head.match(/boundary="([^"]+)"/)[1];
+  const htmlPart = text.split(`--${boundary}`).find((p) => /Content-Type: text\/html/.test(p));
+  assert.ok(htmlPart, '应有 text/html 正文段');
+  const b64 = htmlPart.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n').replace(/\s+/g, '');
+  const html = Buffer.from(b64, 'base64').toString('utf8');
+  assert.ok(!/<svg/i.test(html), '邮件正文不应含 SVG');
+  assert.match(html, /cid:timeline@cann-pmp/);
+  assert.match(html, /cid:charts@cann-pmp/);
+  assert.ok(html.includes('自动化测试项目'), '正文应包含项目名');
+  assert.ok(html.includes('邮件导出测试周报'), '正文应包含一句话进展');
+  for (const sec of ['项目目标', '关键事件', '数据图表', '关键风险', '其他详细事项', '下周工作安排']) {
+    assert.ok(html.includes(sec), `正文应包含板块：${sec}`);
+  }
+  assert.ok(html.includes('本报告由 CANN 项目管理平台自动生成'), '应有页脚');
+  assert.ok(html.includes('display: block'), '应附加邮件兼容降级样式');
+});
+
 test('审计日志仅超级管理员可访问', async () => {
   let res = await admin.req('/api/audit-logs?pageSize=20');
   assert.equal(res.status, 200);
@@ -291,7 +343,7 @@ test('周报导出仅限超管/管理员/项目管理员，项目内管理员也
   const reportId = created.data.id;
 
   // 普通用户：连周报列表和下载都应拒绝
-  for (const path of [`/reports`, `/reports/${reportId}/download?format=pdf`, `/reports/${reportId}/download?format=xlsx`]) {
+  for (const path of [`/reports`, `/reports/${reportId}/download?format=pdf`, `/reports/${reportId}/download?format=xlsx`, `/reports/${reportId}/download?format=eml`]) {
     const res = await worker.req(`/api/projects/${projectId}${path}`, { raw: true });
     assert.equal(res.status, 403, `${path} 应拒绝普通用户`);
   }

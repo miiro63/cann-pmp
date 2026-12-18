@@ -158,10 +158,17 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (
   let layout = null;
   try { layout = JSON.parse(row.layout_json || 'null'); } catch { layout = null; }
   applyLayout(stats, layout);
-  const format = ['xlsx', 'png'].includes(req.query.format) ? req.query.format : 'pdf';
+  const format = ['xlsx', 'png', 'eml'].includes(req.query.format) ? req.query.format : 'pdf';
   const filename = `${req.project.name}-周报-${row.period_start}-${row.period_end}`;
   try {
-    if (format === 'png') {
+    if (format === 'eml') {
+      const buf = await exporter.weeklyReportEmail(stats);
+      res.setHeader('Content-Type', 'message/rfc822');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.eml')}`);
+      res.setHeader('Content-Length', buf.length);
+      res.end(buf);
+      auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `导出周报邮件（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
+    } else if (format === 'png') {
       const filePath = await exporter.weeklyReportPng(stats);
       const buf = require('fs').readFileSync(filePath);
       res.setHeader('Content-Type', 'image/png');

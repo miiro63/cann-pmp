@@ -544,6 +544,8 @@ function fragmentHtml(body, { width = 700, height = 4000 } = {}) {
 
 function reportHtml(report, projectName, opts = {}) {
   const png = opts.mode === 'png';
+  const mi = opts.mailImgs || null; // 邮件正文：Outlook 不渲染 SVG，图表改由 CID 内嵌图片承担
+  const mailFig = (cid) => `<div class="mail-fig"><img src="cid:${cid}" width="688" alt="" style="display:block;width:100%;max-width:688px;height:auto;border:0"></div>`;
   const r = report;
   const period = `${r.period.start} 至 ${r.period.end}`;
   const charts = r.charts || reportCharts(r);
@@ -561,8 +563,8 @@ function reportHtml(report, projectName, opts = {}) {
   const bodyOf = {
     goal: () => (r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'),
     summary: () => (r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'),
-    timeline: () => svgTimeline(r.timeline || { tracks: [], total: 0 }),
-    charts: () => chartsBody(charts),
+    timeline: () => (mi && mi.timeline ? mailFig(mi.timeline) : svgTimeline(r.timeline || { tracks: [], total: 0 })),
+    charts: () => (mi && mi.charts ? mailFig(mi.charts) : chartsBody(charts)),
     // 关键风险只保留一句话概述，完整清单在「其他详细事项 · 风险明细」
     risks: () => `<div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>`,
     details: () => `
@@ -695,9 +697,116 @@ async function weeklyReportPng(report) {
   return htmlToPng(reportHtml(report, report.project.name, { mode: 'png' }), outPath, 2);
 }
 
+// ---------- 邮件导出（.eml）：Outlook 打开即可填写收件人后直接发送 ----------
+// Outlook 用 Word 引擎渲染，不支持 flex 与渐变，也不渲染 SVG：正文沿用周报 HTML，
+// 只追加少量降级样式，并把时间轴 / 图表两个板块换成 CID 内嵌 PNG。
+const MAIL_CSS = `
+    .meta { display: block; }
+    .meta span { display: inline-block; margin-right: 18px; white-space: nowrap; }
+    .goal { background: #f5f8ff; }
+    .mail-fig { margin: 4px 0; }
+`;
+
+/** 按 RFC 2047 把头部编码成多个 ≤75 字符的 UTF-8 base64 段（不能把一个汉字切成两半） */
+function encodeMimeWords(text) {
+  const buf = Buffer.from(String(text), 'utf8');
+  const parts = [];
+  const MAX = 42; // 每段 42 字节 → base64 56 字符，加语法前缀仍 < 75
+  let i = 0;
+  while (i < buf.length) {
+    let end = Math.min(i + MAX, buf.length);
+    while (end < buf.length && (buf[end] & 0xc0) === 0x80) end -= 1;
+    if (end <= i) end = Math.min(i + MAX, buf.length);
+    parts.push(`=?UTF-8?B?${buf.subarray(i, end).toString('base64')}?=`);
+    i = end;
+  }
+  return parts.join('\r\n ');
+}
+
+/** RFC 2822 日期，固定 +0800（北京时间，与全站统计口径一致） */
+function rfc2822Date(d = new Date()) {
+  const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const bj = new Date(d.getTime() + 8 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${DAY[bj.getUTCDay()]}, ${p(bj.getUTCDate())} ${MON[bj.getUTCMonth()]} ${bj.getUTCFullYear()} ${p(bj.getUTCHours())}:${p(bj.getUTCMinutes())}:${p(bj.getUTCSeconds())} +0800`;
+}
+
+/** base64 按 76 字符折行（RFC 2045） */
+function wrapB64(b64) {
+  const out = [];
+  for (let i = 0; i < b64.length; i += 76) out.push(b64.slice(i, i + 76));
+  return out.join('\r\n');
+}
+
+function buildEml({ subject, html, images = [] }) {
+  const b = `----=_CANN_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const head = [
+    'From: ',
+    'To: ',
+    `Subject: ${encodeMimeWords(subject)}`,
+    `Date: ${rfc2822Date()}`,
+    'MIME-Version: 1.0',
+    // X-Unsent：让 Outlook 打开 .eml 时进入「未发送的邮件」窗口，可改收件人并直接点发送
+    'X-Unsent: 1',
+    `Content-Type: multipart/related; type="text/html"; boundary="${b}"`,
+    '',
+  ];
+  const body = [
+    `--${b}`,
+    'Content-Type: text/html; charset="utf-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrapB64(Buffer.from(html, 'utf8').toString('base64')),
+  ];
+  for (const img of images) {
+    body.push(
+      `--${b}`,
+      `Content-Type: image/png; name="${img.name}"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-ID: <${img.cid}>`,
+      `Content-Disposition: inline; filename="${img.name}"`,
+      '',
+      wrapB64(img.buffer.toString('base64')),
+    );
+  }
+  body.push(`--${b}--`, '');
+  return Buffer.from([...head, ...body].join('\r\n'), 'utf8');
+}
+
+/**
+ * 邮件导出：正文与周报预览 / PDF 同一套 HTML（同数据、同版式、同板块顺序）。
+ * 发件人、收件人均留空；主题为【请阅】项目名周报（周期）。
+ */
+async function weeklyReportEmail(report) {
+  const name = report.project.name;
+  const charts = report.charts || reportCharts(report);
+  const layout = normalizeLayout(report.layout, report);
+  const CID = { timeline: 'timeline@cann-pmp', charts: 'charts@cann-pmp' };
+  const images = [];
+  if (!layout.hidden.includes('timeline')) {
+    const img = await sectionImage(svgTimeline(report.timeline || { tracks: [], total: 0 }), { width: 712 });
+    images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer });
+  }
+  if (!layout.hidden.includes('charts')) {
+    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: 712 });
+    images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer });
+  }
+  let html = reportHtml(report, name, {
+    mailImgs: {
+      timeline: layout.hidden.includes('timeline') ? null : CID.timeline,
+      charts: layout.hidden.includes('charts') ? null : CID.charts,
+    },
+  });
+  // <section> 在部分邮件客户端属未知标签，换成 div（样式类不变，观感一致）
+  html = html.replace(/<section class="sec/g, '<div class="sec').replace(/<\/section>/g, '</div>');
+  html = html.replace('</style>', `${MAIL_CSS}</style>`);
+  const subject = `【请阅】${name}周报（${report.period.start} ~ ${report.period.end}）`;
+  return buildEml({ subject, html, images });
+}
+
 /** 板块内容单独出图（Excel 内嵌用），与 PDF 的 SVG 画法完全一致 */
-async function sectionImage(bodyHtml, opts = {}) {
-  const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
+async function sectionImage(bodyHtml, opts = {}) {  const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const outPath = path.join(tmpDir, `${uid()}.png`);
   await htmlToPng(fragmentHtml(bodyHtml, opts), outPath, 2);
@@ -887,4 +996,4 @@ async function weeklyReportExcel(report) {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-module.exports = { exportExcel, exportCsv, weeklyReportPdf, weeklyReportPng, weeklyReportExcel, reportHtml, fmtDateTime, fmtDate };
+module.exports = { exportExcel, exportCsv, weeklyReportPdf, weeklyReportPng, weeklyReportExcel, weeklyReportEmail, reportHtml, fmtDateTime, fmtDate };
