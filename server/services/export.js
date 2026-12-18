@@ -548,14 +548,27 @@ const MAIL_FIG_CSS = `.mod-num { font-size: 12pt; } .ac-num { font-size: 11pt; }
     .mod-rate, .mod-subs, .ac-note, .mod-num small { font-size: 6.8pt; }
     .lg-pct { width: 30px; }`;
 
+// 图片版邮件用的字号：分段图会铺满阅读窗口（约 1488px），沿用 PDF 11pt 字号显得偏大，整体缩到 0.85 倍
+const IMG_COMPACT_CSS = `body { font-size: 9.3pt; } h1 { font-size: 16pt; } .meta { font-size: 8.6pt; }
+    h2 { font-size: 12pt; } table { font-size: 8.6pt; }
+    .goal { font-size: 9.3pt; } .one-line, .risk-line { font-size: 9.8pt; }
+    .sub-title { font-size: 9.8pt; } .tiny-note, .foot { font-size: 8pt; }
+    .empty { font-size: 8.6pt; } .chart-title { font-size: 8.6pt; } .chart-note { font-size: 7.4pt; }
+    .legend { font-size: 8pt; } .mod-name { font-size: 8.2pt; } .mod-rate { font-size: 7.4pt; }
+    .mod-num { font-size: 16pt; } .mod-num small { font-size: 7.4pt; } .mod-subs { font-size: 7.2pt; }
+    .ac-num { font-size: 15pt; } .ac-label { font-size: 8pt; } .ac-note { font-size: 7.2pt; }
+    .stack-legend { font-size: 7.2pt; } .risk-bars { font-size: 8pt; } .tl-legend { font-size: 7.6pt; }
+    .mx-lead { font-size: 7.4pt; } .sl-row { font-size: 7.6pt; }`;
+
 /** 单独渲染一段正文（Excel 内嵌图表 / 邮件正文用），宽 700px 便于贴近 PDF 的横向比例 */
-function fragmentHtml(body, { width = 700, height = 4000, small = false } = {}) {
+function fragmentHtml(body, { width = 700, height = 4000, small = false, compact = false } = {}) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     @page { size: ${width}px ${height}px; margin: 0; }
     html, body { margin: 0; background: #fff; }
     body { padding: 10px; }
     ${REPORT_CSS_BODY}
     ${small ? MAIL_FIG_CSS : ''}
+    ${compact ? IMG_COMPACT_CSS : ''}
   </style></head><body>${body}</body></html>`;
 }
 
@@ -797,6 +810,88 @@ function buildEml({ subject, html, images = [] }) {
   return Buffer.from([...head, ...body].join('\r\n'), 'utf8');
 }
 
+
+// ---------- 图片版邮件：按板块切段，过高的段再对半切 ----------
+// 一段图如果太高（宽高比超过 1:1.1），部分邮件客户端会把它整体压缩显示（宽度看起来变窄）。
+const SEG_MAX_H = 2900; // 2670px 宽的分段图，超过这个高度就再切一刀
+
+/** 读 html 位置 k 处的标签信息（自闭合 / 闭合 / 名称 / 结束位置） */
+function tagInfoAt(html, k) {
+  const m = /^<(\/?)([a-zA-Z][a-zA-Z0-9]*)/.exec(html.slice(k, k + 40));
+  if (!m) return null;
+  const gt = html.indexOf('>', k);
+  if (gt < 0) return null;
+  return { close: m[1] === '/', name: m[2].toLowerCase(), end: gt + 1, selfClose: html[gt - 1] === '/' };
+}
+
+/** 把一段自己生成的 HTML 按顶层节点切开（内容都闭合、无注释脚本，按同名标签配对扫描即可） */
+function splitTopNodes(html) {
+  const out = [];
+  const n = html.length;
+  let i = 0;
+  while (i < n) {
+    if (/\s/.test(html[i])) { i += 1; continue; }
+    if (html[i] !== '<') {
+      const j = html.indexOf('<', i);
+      out.push(html.slice(i, j < 0 ? n : j));
+      i = j < 0 ? n : j;
+      continue;
+    }
+    const t = tagInfoAt(html, i);
+    if (!t) { i += 1; continue; }
+    if (t.close || t.selfClose) { out.push(html.slice(i, t.end)); i = t.end; continue; }
+    let depth = 1;
+    let j = t.end;
+    while (j < n) {
+      const k = html.indexOf('<', j);
+      if (k < 0) { j = n; break; }
+      const tt = tagInfoAt(html, k);
+      if (!tt) { j = k + 1; continue; }
+      if (tt.name === t.name && !tt.selfClose) depth += tt.close ? -1 : 1;
+      j = tt.end;
+      if (depth === 0) break;
+    }
+    out.push(html.slice(i, j));
+    i = j;
+  }
+  return out;
+}
+
+/** 把一个 <section> 段按顶层子节点（去掉首个 h2 后）对半切；切不动返回 null */
+function splitSegmentHalves(segHtml) {
+  const openM = /^<section[^>]*>/.exec(segHtml);
+  if (!openM || !segHtml.endsWith('</section>')) return null;
+  const open = openM[0];
+  const inner = segHtml.slice(open.length, segHtml.length - '</section>'.length);
+  const nodes = splitTopNodes(inner).filter((nd) => nd.trim());
+  if (nodes.length < 3) return null;
+  const head = nodes[0];            // <h2>…</h2>
+  const kids = nodes.slice(1);
+  const weight = (x) => x.replace(/<[^>]+>/g, '').length + x.length * 0.02;
+  const total = kids.reduce((a, x) => a + weight(x), 0);
+  let acc = 0; let cut = 0;
+  for (let i = 0; i < kids.length - 1; i += 1) {
+    acc += weight(kids[i]);
+    cut = i + 1;
+    if (acc >= total / 2) break;
+  }
+  const a = kids.slice(0, cut).join('');
+  const b = kids.slice(cut).join('');
+  if (!a || !b) return null;
+  return [`${open}${head}${a}</section>`, `${open}${b}</section>`];
+}
+
+/** 渲染一段分段图；太高就切两半再渲染（最多递归 3 层），返回数组 */
+async function renderSegmentImages(segHtml, depth = 0) {
+  const img = await sectionImage(segHtml, { width: 712, height: 6000, scale: 5, fullWidth: true, compact: true });
+  if (img.height <= SEG_MAX_H || depth >= 3) return [img];
+  const halves = splitSegmentHalves(segHtml);
+  if (!halves) return [img];
+  const out = [];
+  for (const half of halves) out.push(...(await renderSegmentImages(half, depth + 1)));
+  return out;
+}
+
 /**
  * 邮件导出：正文与周报预览 / PDF 同一套 HTML（同数据、同版式、同板块顺序）。
  * 发件人、收件人均留空；主题为【请阅】项目名周报（周期）。
@@ -825,17 +920,23 @@ async function weeklyReportEmail(report, opts = {}) {
     const tail = body.slice(last).trim();
     if (tail) segs.push(tail);
 
-    // 分段渲染耗时按段累加，开 3 个并发把 10 段压到 ~10 秒内
-    const images = new Array(segs.length);
+    // 分段渲染耗时按段累加，开 3 个并发把 10 段压到 ~10 秒内；过高的段会被再切两半
+    const perSeg = new Array(segs.length);
     let nextSeg = 0;
     const renderSeg = async () => {
       while (nextSeg < segs.length) {
         const i = nextSeg++;
-        const img = await sectionImage(segs[i], { width: 712, height: 6000, scale: 5, fullWidth: true });
-        images[i] = { cid: `seg${i}@cann-pmp`, name: `seg${i}.png`, buffer: img.buffer };
+        perSeg[i] = await renderSegmentImages(segs[i]);
       }
     };
     await Promise.all(Array.from({ length: Math.min(3, segs.length) }, renderSeg));
+    const images = [];
+    for (const arr of perSeg) {
+      for (const img of arr) {
+        const idx = images.length;
+        images.push({ cid: `seg${idx}@cann-pmp`, name: `seg${idx}.png`, buffer: img.buffer });
+      }
+    }
     const figs = images.map((im) => `<p class="mail-seg"><img src="cid:${im.cid}" width="100%" alt="" style="display:inline-block;width:100%;max-width:100%;height:auto;border:0"></p>`).join('\n');
     const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       body { margin: 0; padding: 0; background: #ffffff; }

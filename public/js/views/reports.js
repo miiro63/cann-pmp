@@ -422,16 +422,55 @@
       return true;
     }
 
-    async function exportAs(format) {
+    async function exportAs(format, opts = {}) {
       if (!canDownload) return U.toast('仅超级管理员、管理员与项目管理员可下载周报文件', 'error');
       try {
         await saveLayout(true);
-        U.toast(`正在生成 ${format.toUpperCase()} 文件，请稍候…`);
-        await U.fetchDownload(`/api/projects/${pid}/reports/${id}/download?format=${format}`,
-          `${r.project.name}周报-${r.period.start}.${format}`);
+        const q = `format=${format}${opts.mode ? `&mode=${opts.mode}` : ''}`;
+        const suffix = opts.nameSuffix || format.toUpperCase();
+        U.toast(`正在生成 ${suffix} 文件，请稍候…`);
+        await U.fetchDownload(`/api/projects/${pid}/reports/${id}/download?${q}`,
+          `${r.project.name}周报-${r.period.start}${opts.fileSuffix || ''}.${format}`);
       } catch (e) {
         U.toast(e.message, 'error');
       }
+    }
+
+    // 邮件导出：让用户在「文字版 / 全图片版」之间选择
+    function openEmlPicker() {
+      const m = U.modal({
+        title: '邮件导出',
+        sub: '生成可直接用 Outlook 打开的 .eml 文件，收件人留空，填写后即可发送',
+        body: `
+          <div class="mail-pick">
+            <button type="button" class="mail-pick-card" data-eml="html">
+              <span class="mail-pick-ico">文</span>
+              <span class="mail-pick-main">
+                <b>文字版</b>
+                <span>周报正文为可选中文字 + 表格，仅在关键事件与数据图表处内嵌图片（推荐，便于转发与复制内容）。</span>
+              </span>
+            </button>
+            <button type="button" class="mail-pick-card" data-eml="image">
+              <span class="mail-pick-ico">图</span>
+              <span class="mail-pick-main">
+                <b>全图片版</b>
+                <span>整份周报按板块渲染为多张图片嵌入正文，版式与网页完全一致，不受收件人邮件客户端字体影响。</span>
+              </span>
+            </button>
+          </div>`,
+        footer: `<button class="btn" data-x="close">取消</button>`,
+        onMount(node, close) {
+          node.querySelectorAll('[data-eml]').forEach((b) => {
+            b.onclick = () => {
+              const isImg = b.dataset.eml === 'image';
+              close();
+              exportAs('eml', isImg
+                ? { mode: 'image', nameSuffix: '全图片版邮件', fileSuffix: '-邮件-全图片版' }
+                : { nameSuffix: '文字版邮件', fileSuffix: '-邮件-文字版' });
+            };
+          });
+        },
+      });
     }
 
     root.querySelector('#rpe-back').onclick = () => { location.hash = '#/reports'; };
@@ -441,7 +480,7 @@
     root.querySelector('#rpe-pdf').onclick = () => exportAs('pdf');
     root.querySelector('#rpe-xlsx').onclick = () => exportAs('xlsx');
     root.querySelector('#rpe-png').onclick = () => exportAs('png');
-    root.querySelector('#rpe-eml').onclick = () => exportAs('eml');
+    root.querySelector('#rpe-eml').onclick = openEmlPicker;
     if (!canDownload) {
       root.querySelector('#rpe-pdf').disabled = true;
       root.querySelector('#rpe-xlsx').disabled = true;

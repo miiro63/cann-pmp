@@ -794,6 +794,15 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rpe-hidden b { font-size: 11.5px; color: var(--ink-2); }
 .rpe-foot { margin-top: 20px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 10.5px; color: var(--muted-2); }
 
+/* 邮件导出：文字版 / 全图片版 选择卡片 */
+.mail-pick { display: flex; flex-direction: column; gap: 10px; }
+.mail-pick-card { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 13px 14px; border: 1px solid var(--line-2, #e2e8f0); border-radius: 10px; background: #fff; text-align: left; cursor: pointer; transition: border-color .15s, background .15s, box-shadow .15s; }
+.mail-pick-card:hover { border-color: #93b4e8; background: #f6f9ff; box-shadow: 0 2px 10px -4px rgba(30, 64, 175, .25); }
+.mail-pick-ico { flex: none; width: 30px; height: 30px; border-radius: 8px; background: #e8f0fe; color: #1e3a8a; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.mail-pick-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mail-pick-main b { font-size: 13px; color: var(--ink, #0f172a); }
+.mail-pick-main span { font-size: 11.5px; line-height: 1.65; color: var(--muted, #64748b); }
+
 /* ---------- misc ---------- */
 .muted { color: var(--muted); }
 .small { font-size: 11.5px; }
