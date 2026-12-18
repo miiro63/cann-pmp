@@ -228,8 +228,7 @@
     if (key === 'timeline') return timelineHtml(r.timeline);
 
     if (key === 'charts') {
-      return `<div class="rp-chart-title">模块概览</div>
-        ${moduleCards(charts)}
+      return `${moduleCards(charts)}
         ${alertCards(charts)}
         <div class="rp-charts">
           <div class="rp-chart-box rp-cb-main">
@@ -295,12 +294,17 @@
     return '';
   }
 
+  // 标题日期用 mm/dd-mm/dd（与 PDF / 邮件 / Excel 导出一致）
+  function periodLabel(p) {
+    const f = (d) => { const m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? `${m[1]}/${m[2]}` : String(d || ''); };
+    return p && p.start && p.end ? `（${f(p.start)}-${f(p.end)}）` : '';
+  }
+
   function docHead(r, extra = '') {
+    const meta = `统计周期 ${esc(r.period.start)} 至 ${esc(r.period.end)}（北京时间）　｜　项目编号：${esc(r.project.code || '—')}　｜　项目负责人：${esc(r.project.owner_name || '—')}　｜　生成时间：${fmtDateTime(r.generatedAt)}${extra ? `　｜　${extra}` : ''}`;
     return `<div class="rp-doc-head">
-      <div class="rp-brand">CANN PROJECT MANAGEMENT PLATFORM</div>
-      <h2>${esc(r.project.name)}周报</h2>
-      <div class="rp-doc-sub">统计周期 ${esc(r.period.start)} 至 ${esc(r.period.end)}（北京时间）</div>
-      <div class="rp-doc-meta"><span>项目编号：${esc(r.project.code || '—')}</span><span>项目负责人：${esc(r.project.owner_name || '—')}</span><span>生成时间：${fmtDateTime(r.generatedAt)}</span>${extra}</div>
+      <h2>${esc(r.project.name)}周报${periodLabel(r.period)}</h2>
+      <div class="rp-doc-meta">${meta}</div>
     </div>`;
   }
 
@@ -356,7 +360,7 @@
     function renderDoc() {
       const visible = layout.order.filter((k) => !layout.hidden.includes(k));
       const hidden = layout.order.filter((k) => layout.hidden.includes(k));
-      doc.innerHTML = `${docHead(r, `<span>版本：v${meta.version}</span>`)}
+      doc.innerHTML = `${docHead(r, `版本：v${meta.version}`)}
         ${visible.map((k, i) => `<section class="rpe-sec" data-key="${k}">
           <div class="rpe-sec-head">
             <span class="rpe-no">${CN_NO[i] || i + 1}</span>

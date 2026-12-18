@@ -418,8 +418,7 @@ function statusLegend(statusChart) {
 /** 数据图表板块正文：PDF、Excel 内嵌图、页面预览三处同源
  *  左右两卡用表格骨架，同一行的单元格天然等高，避免 weasyprint 的 flex 拉伸不生效导致两边底边参差 */
 function chartsBody(charts, { width = 430, height = 176 } = {}) {
-  return `<div class="chart-title">模块概览</div>
-    ${moduleCards(charts)}
+  return `${moduleCards(charts)}
     ${alertCards(charts)}
     <table class="chart-2col"><tr>
       <td class="cb-main">
@@ -541,7 +540,7 @@ function reportCss(png) {
 
 // 邮件正文里的图：显示宽度随正文栏（约 988px），图内字号特意缩小一档，
 // 这样字不压过 14pt 的板块标题，但图的版面大小不受影响
-const MAIL_FIG_W = 988;
+const MAIL_FIG_W = 1000;
 // 邮件正文里的图（显示宽 640px）字号：比正文小一号，绝不压过小标题（正文 11pt / 小标题 14pt）
 const MAIL_FIG_CSS = `.mod-num { font-size: 12pt; } .ac-num { font-size: 11pt; } .chart-title { font-size: 8pt; }
     .mod-name, .ac-label, .chart-note, .legend, .risk-bars, .tl-legend, .stack-legend, .sl-row { font-size: 7.6pt; }
@@ -610,7 +609,6 @@ function reportHtml(report, projectName, opts = {}) {
 
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${reportCss(png)}</style></head><body>
 
-    <div class="brand">CANN PROJECT MANAGEMENT PLATFORM</div>
     <h1>${escapeHtml(projectName)}周报（${shortPeriod(r.period.start, r.period.end)}）</h1>
     <div class="meta">统计周期 ${period}（北京时间）　｜　项目编号：${escapeHtml(r.project.code || '—')}　｜　项目负责人：${escapeHtml(r.project.owner_name || '—')}　｜　生成时间：${fmtDateTime(r.generatedAt)}</div>
 
@@ -721,7 +719,9 @@ const MAIL_CSS = `
     body, h1, h2, h3, th, td, p, span, div, li {
       font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     }
-    body { max-width: 1000px; margin: 0 auto; padding: 10px 6px; }
+    /* 固定版面宽度：正文、表格、图片统一 988px，阅读窗口再宽再窄都不改变行宽 */
+    body { margin: 0 auto; padding: 10px 6px; width: 1000px; max-width: 100%; box-sizing: border-box; }
+    table { width: 100%; }
     .goal { background: #f5f8ff; }
     .mail-fig { margin: 4px 0; }
 `;
