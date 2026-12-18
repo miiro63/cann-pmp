@@ -6,7 +6,8 @@
 - Excel 图表：把板块内容单独排成一页，同一套流程裁成一张小图。
 多页时逐页裁白边后竖向拼接，避免把 weasyprint 的分页留白也带进图片。
 
-用法：python3 scripts/pdf_to_png.py <in.pdf> <out.png> [scale] [padding]
+用法：python3 scripts/pdf_to_png.py <in.pdf> <out.png> [scale] [padding] [fullwidth]
+      最后一个参数传 fullwidth 时只裁上下白边，保留页面原始宽度（邮件分段图要等宽对齐）。
 """
 import sys
 
@@ -26,6 +27,7 @@ def main():
     pdf_path, out_path = sys.argv[1], sys.argv[2]
     scale = float(sys.argv[3]) if len(sys.argv) > 3 else 2.0
     pad = int(sys.argv[4]) if len(sys.argv) > 4 else 10
+    full_width = len(sys.argv) > 5 and sys.argv[5] == 'fullwidth'
 
     doc = pdfium.PdfDocument(pdf_path)
     parts = []
@@ -34,9 +36,9 @@ def main():
         box = content_box(img)
         if not box:
             continue
-        left = max(0, box[0] - pad)
+        left = 0 if full_width else max(0, box[0] - pad)
         top = max(0, box[1] - pad)
-        right = min(img.width, box[2] + pad)
+        right = img.width if full_width else min(img.width, box[2] + pad)
         bottom = min(img.height, box[3] + pad)
         parts.append(img.crop((left, top, right, bottom)))
 

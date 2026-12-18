@@ -444,6 +444,7 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     h1 { font-size: 19pt; margin: 6px 0 4px; color: #0f172a; text-align: center; line-height: 1.35; overflow-wrap: anywhere; }
     .sub { color: #64748b; font-size: 9pt; margin-bottom: 12px; }
     .meta { text-align: center; font-size: 10pt; color: #64748b; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 18px; }
+    .meta span { white-space: nowrap; }
     h2 { font-size: 14pt; margin: 0 0 10px; padding-left: 9px; border-left: 3px solid #1d4ed8; color: #0f172a; page-break-after: avoid; }
     table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 10pt; }
     th { background: #eff6ff; color: #1e3a8a; text-align: left; padding: 7px 9px; border: 1px solid #dbeafe; font-weight: 600; }
@@ -610,7 +611,7 @@ function reportHtml(report, projectName, opts = {}) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${reportCss(png)}</style></head><body>
 
     <h1>${escapeHtml(projectName)}周报（${shortPeriod(r.period.start, r.period.end)}）</h1>
-    <div class="meta">统计周期 ${period}（北京时间）　｜　项目编号：${escapeHtml(r.project.code || '—')}　｜　项目负责人：${escapeHtml(r.project.owner_name || '—')}　｜　生成时间：${fmtDateTime(r.generatedAt)}</div>
+    <div class="meta"><span>统计周期 ${period}（北京时间）</span>　｜　<span>项目编号：${escapeHtml(r.project.code || '—')}</span>　｜　<span>项目负责人：${escapeHtml(r.project.owner_name || '—')}</span>　｜　<span>生成时间：${fmtDateTime(r.generatedAt)}</span></div>
 
     ${content}
 
@@ -663,10 +664,13 @@ function renderPdfAsync(html, outPath) {
 }
 
 /** PDF → PNG：逐页裁白边后竖向拼接，页数再多也不会把分页留白带进图片 */
-function rasterizeAsync(pdfPath, pngPath, scale = 2) {
+function rasterizeAsync(pdfPath, pngPath, scale = 2, opts = {}) {
   return new Promise((resolve, reject) => {
     const script = path.join(__dirname, '..', '..', 'scripts', 'pdf_to_png.py');
-    const child = spawn('python3', [script, pdfPath, pngPath, String(scale)]);
+    // 第 5 个参数 fullwidth：只裁上下白边，保留页面原始宽度（分段图要等宽）
+    const args = [script, pdfPath, pngPath, String(scale), '10'];
+    if (opts.fullWidth) args.push('fullwidth');
+    const child = spawn('python3', args);
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 180000);
@@ -691,13 +695,13 @@ function pngSize(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
-async function htmlToPng(html, outPath, scale = 2) {
+async function htmlToPng(html, outPath, scale = 2, opts = {}) {
   const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const pdfPath = path.join(tmpDir, `${uid()}.pdf`);
   await renderPdfAsync(html, pdfPath);
   try {
-    return await rasterizeAsync(pdfPath, outPath, scale);
+    return await rasterizeAsync(pdfPath, outPath, scale, opts);
   } finally {
     try { fs.unlinkSync(pdfPath); } catch { /* ignore */ }
   }
@@ -801,22 +805,46 @@ async function weeklyReportEmail(report, opts = {}) {
   const name = report.project.name;
   const subject = `【请阅】${name}周报（${shortPeriod(report.period.start, report.period.end)}）`;
 
-  // 全篇图片版：整份周报按 PNG 长图样式渲染成一张大图，邮件正文只有这一张图
+  // 全篇图片版：把周报按板块切成多张图（标题+meta / 每个板块 / 页脚），
+  // 一张超长图会被邮件客户端整体缩成缩略图（在高分屏上特别明显地"小"），
+  // 分段后每张图各自撑满阅读宽度，图与图对齐，邮件里居中展示。
   if (opts.mode === 'image') {
-    const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
-    fs.mkdirSync(tmpDir, { recursive: true });
-    const outPath = path.join(tmpDir, `${uid()}.png`);
-    await htmlToPng(reportHtml(report, name, { mode: 'png' }), outPath, 5);
-    const buffer = fs.readFileSync(outPath);
-    try { fs.unlinkSync(outPath); } catch { /* ignore */ }
-    // 图片版宽度口径：铺满阅读窗口（上限 1500px，兼容 14 寸 3000×2000 / 16 寸高分屏）。
-    // 之前 1000px 上限在 200% 缩放的 14 寸屏上仅占窗口 2/3，看着偏小；加宽到 1500 后接近满窗。
-    // 同时给 img 写上 width="100%" 属性：Outlook 的 Word 引擎对 style 里的百分比宽度支持不稳，属性更可靠。
+    const fullHtml = reportHtml(report, name, { mode: 'png' });
+    const bodyStart = fullHtml.indexOf('<body>') + '<body>'.length;
+    const bodyEnd = fullHtml.lastIndexOf('</body>');
+    const body = fullHtml.slice(bodyStart, bodyEnd);
+
+    // 按 <section class="sec …">…</section> 切块（板块内不含嵌套 section）
+    const segs = [];
+    const firstSec = body.search(/<section class="sec/);
+    const head = body.slice(0, firstSec < 0 ? body.length : firstSec).trim();
+    if (head) segs.push(head);
+    const secRe = /<section class="sec[\s\S]*?<\/section>/g;
+    let m; let last = firstSec < 0 ? body.length : firstSec;
+    while ((m = secRe.exec(body))) { segs.push(m[0]); last = m.index + m[0].length; }
+    const tail = body.slice(last).trim();
+    if (tail) segs.push(tail);
+
+    // 分段渲染耗时按段累加，开 3 个并发把 10 段压到 ~10 秒内
+    const images = new Array(segs.length);
+    let nextSeg = 0;
+    const renderSeg = async () => {
+      while (nextSeg < segs.length) {
+        const i = nextSeg++;
+        const img = await sectionImage(segs[i], { width: 712, height: 6000, scale: 5, fullWidth: true });
+        images[i] = { cid: `seg${i}@cann-pmp`, name: `seg${i}.png`, buffer: img.buffer };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, segs.length) }, renderSeg));
+    const figs = images.map((im) => `<p class="mail-seg"><img src="cid:${im.cid}" width="100%" alt="" style="display:inline-block;width:100%;max-width:100%;height:auto;border:0"></p>`).join('\n');
     const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       body { margin: 0; padding: 0; background: #ffffff; }
       .mail-wrap { max-width: 1500px; margin: 0 auto; padding: 8px 6px; }
-    </style></head><body><div class="mail-wrap"><p style="margin:0"><img src="cid:report@cann-pmp" width="100%" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></div></body></html>`;
-    return buildEml({ subject, html, images: [{ cid: 'report@cann-pmp', name: 'report.png', buffer }] });
+      .mail-seg { margin: 0; padding: 0; text-align: center; }
+    </style></head><body><div class="mail-wrap">
+${figs}
+    </div></body></html>`;
+    return buildEml({ subject, html, images });
   }
 
   const charts = report.charts || reportCharts(report);
@@ -853,7 +881,7 @@ async function sectionImage(bodyHtml, opts = {}) {
   const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const outPath = path.join(tmpDir, `${uid()}.png`);
-  await htmlToPng(fragmentHtml(bodyHtml, opts), outPath, opts.scale || 2);
+  await htmlToPng(fragmentHtml(bodyHtml, opts), outPath, opts.scale || 2, { fullWidth: !!opts.fullWidth });
   const buffer = fs.readFileSync(outPath);
   try { fs.unlinkSync(outPath); } catch { /* ignore */ }
   return { buffer, ...pngSize(buffer) };
