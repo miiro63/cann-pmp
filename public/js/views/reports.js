@@ -235,9 +235,11 @@
             <div>
               <div class="rp-chart-title">业务状态分布</div>
               <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
-              ${svgStacked(charts.statusChart, 540, 196)}
+              <div class="rp-split">
+                <div class="rp-split-chart">${svgStacked(charts.statusChart, 290, 310)}</div>
+                <div class="rp-split-legend">${statusLegend(charts.statusChart)}</div>
+              </div>
             </div>
-            ${statusLegend(charts.statusChart)}
           </div>
           <div class="rp-chart-box rp-cb-side">
             <div>

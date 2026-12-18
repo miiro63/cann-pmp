@@ -427,16 +427,26 @@ function statusLegend(statusChart) {
 }
 
 /** 数据图表板块正文：PDF、Excel 内嵌图、页面预览三处同源
- *  左右两卡用表格骨架，同一行的单元格天然等高，避免 weasyprint 的 flex 拉伸不生效导致两边底边参差 */
-function chartsBody(charts, { width = 430, height = 176 } = {}) {
+ *  左右两卡用表格骨架，同一行的单元格天然等高，避免 weasyprint 的 flex 拉伸不生效导致两边底边参差
+ *  @param {{ width?: number, height?: number, boxW?: number }} [opts]
+ *         boxW = cb-main 单元格的可用内容宽度（用来算「图例放右侧」时左右各占多少）
+ */
+function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
+  const sc = charts.statusChart || { groups: [], series: [], categories: [] };
+  // 图例从柱状图下方挪到右侧：柱状图吃掉腾出来的高度，整张卡片的高度保持不变
+  const legW = Math.max(148, Math.min(300, Math.round(boxW * 0.4)));
+  const chartW = Math.max(180, boxW - legW - 10);
+  const chartH = height + 120;   // 120：补回原「柱图 + 下方图例块」的总高，图例挪到右侧后整张卡片高度基本不变
   return `${moduleCards(charts)}
     ${alertCards(charts)}
     <table class="chart-2col"><tr>
       <td class="cb-main">
         <div class="chart-title">业务状态分布</div>
         <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
-        ${svgStacked(charts.statusChart || { groups: [], series: [], categories: [] }, { width, height })}
-        ${statusLegend(charts.statusChart)}
+        <table class="chart-split"><tr>
+          <td class="cs-chart" style="width:${chartW}px">${svgStacked(sc, { width: Math.min(width, chartW), height: chartH })}</td>
+          <td class="cs-legend">${statusLegend(charts.statusChart)}</td>
+        </tr></table>
       </td>
       <td class="cb-gap"></td>
       <td class="cb-side">
@@ -508,6 +518,15 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col td.cb-main { border-radius: 8px; }
     .chart-2col td.cb-side { width: 214px; border-radius: 8px; }
     .chart-2col td.cb-gap { width: 8px; padding: 0; border: 0; background: transparent; }
+    /* 业务状态分布：柱图在左、图例在右（图例原来在柱图下方，占了整块高度） */
+    .chart-2col .chart-split { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 2px 0 0; }
+    .chart-2col .chart-split td { padding: 0; border: 0; background: transparent; vertical-align: middle; }
+    .chart-2col .chart-split td.cs-legend { padding-left: 10px; }
+    .chart-2col .chart-split .sl-rows { margin-top: 0; border-top: 0; padding-top: 0; }
+    .chart-2col .chart-split .sl-row { font-size: 8.2pt; line-height: 1.6; }
+    /* 右侧图例列较窄：业务名单独占一行，状态条目紧跟其后，不再左右挤 */
+    .chart-2col .chart-split .sl-row > b { display: block; width: auto; }
+    .chart-2col .chart-split .sl-items span { margin-right: 7px; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 8.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
     .risk-bars { font-size: 9.2pt; }
@@ -598,7 +617,7 @@ function reportHtml(report, projectName, opts = {}) {
     goal: () => (r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'),
     summary: () => (r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'),
     timeline: () => (mi && mi.timeline ? mailFig(mi.timeline) : svgTimeline(r.timeline || { tracks: [], total: 0 }, tlW ? { width: tlW } : {})),
-    charts: () => (mi && mi.charts ? mailFig(mi.charts) : chartsBody(charts)),
+    charts: () => (mi && mi.charts ? mailFig(mi.charts) : chartsBody(charts, { boxW: 446 })),
     // 关键风险只保留一句话概述，完整清单在「其他详细事项 · 风险明细」
     risks: () => `<div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>`,
     details: () => `
@@ -965,7 +984,7 @@ ${figs}
     images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   if (!layout.hidden.includes('charts')) {
-    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: MAIL_FIG_W, height: 8000, scale: 4, fullWidth: true });
+    const img = await sectionImage(chartsBody(charts, { height: 186, boxW: 738 }), { width: MAIL_FIG_W, height: 8000, scale: 4, fullWidth: true });
     images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   let html = reportHtml(report, name, {
@@ -1114,7 +1133,7 @@ async function weeklyReportExcel(report) {
     },
     async charts() {
       section(nextNo(), '数据图表', '模块概览、告警、业务状态分布、优先级与风险分布；与 PDF 同一张图');
-      await imageRow(await sectionImage(chartsBody(charts, { height: 186 }), { width: 712 }));
+      await imageRow(await sectionImage(chartsBody(charts, { height: 186, boxW: 450 }), { width: 712 }));
     },
     risks() {
       section(nextNo(), '关键风险');
