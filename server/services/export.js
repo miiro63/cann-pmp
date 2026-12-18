@@ -251,62 +251,73 @@ const FLAG_COLOR = '#e11d48';
 /**
  * 多行横向箭头时间轴：一条轨道 = 一个关键子项目，线上等距排布节点，
  * 点上方为事件简述、下方为日期。等距而非按真实间隔，保证文字不重叠。
+ *
+ * @param {{ tracks?: any[], total?: number }} timeline
+ * @param {{ width?: number }} [opts] 可用宽度（正文栏宽，默认 688）
  */
-function svgTimeline(timeline) {
+function svgTimeline(timeline, opts = {}) {
   const tracks = timeline?.tracks || [];
   if (!tracks.length) return '<p class="empty">尚未维护关键事件，可在「项目总览」按子项目添加</p>';
-  const W = 688;
-  const ROW = 72;          // 行高收紧，一页能放下更多轨道
-  const x0 = 134;
-  const x1 = 650;
-  const AXIS = 46;         // 轴线 y
+  // 版面宽度：时间轴 SVG 撑满正文栏（正文 1000px 时整条铺满，不再只用 688px 留半边空白）
+  const W = opts.width || 688;
+  const S = W / 688;       // 字号 / 圆点 / 间距按宽度等比放大
+  const ROW = Math.round(72 * Math.max(1, S));   // 行高随字号放大，文字不挤
+  const x0 = 134 * S;      // 左侧轨道名占的宽度
+  // 右侧留出半个节点文字的宽度：最后一列文字以节点为居中锚点绘制，
+  // 不留会让「8.2 版本正式发布」这类右端节点文字被裁掉
+  const x1 = W - 9.6 * S * 5.5;   // 约 ≡ 5.5 个汉字宽（= 半行文字）
+  const AXIS = 46;         // 轴线 y（相对行顶）
+  const FS_NAME = 9.8 * S;
+  const FS_NODE = 9.6 * S;
+  const FS_DATE = 8.6 * S;
 
   /** 关键节点的小红旗：插在圆点正上方，旗杆底部顶到圆点，不压事件文字 */
   const flag = (cx) => `<g transform="translate(${cx.toFixed(1)}, ${AXIS - 12})">
-      <line x1="0" y1="0" x2="0" y2="7.4" stroke="${FLAG_COLOR}" stroke-width="1.2" stroke-linecap="round"/>
-      <path d="M 0.6 0.2 L 8 2.4 L 0.6 4.6 Z" fill="${FLAG_COLOR}"/>
+      <line x1="0" y1="0" x2="0" y2="${7.4 * Math.min(1.6, Math.max(1, S))}" stroke="${FLAG_COLOR}" stroke-width="1.2" stroke-linecap="round"/>
+      <path d="M 0.6 0.2 L ${8 * Math.min(1.6, Math.max(1, S))} ${2.4 * Math.min(1.6, Math.max(1, S))} L 0.6 ${4.6 * Math.min(1.6, Math.max(1, S))} Z" fill="${FLAG_COLOR}"/>
     </g>`;
 
   const blocks = tracks.map((t) => {
     const items = t.items || [];
     const n = items.length;
     const cxOf = (i) => (n <= 1 ? (x0 + x1) / 2 : x0 + (i * (x1 - x0)) / (n - 1));
-    const label = wrapTwo(t.track, 6);
-    const head = label.map((line, i) => `<text x="0" y="${AXIS - 1 + i * 11.5}" font-size="9.8" fill="#334155" font-weight="600">${escapeHtml(line)}</text>`).join('');
+    const label = wrapTwo(t.track, Math.max(6, Math.round(6 * S)));
+    const head = label.map((line, i) => `<text x="0" y="${AXIS - 1 * S + i * 11.5 * S}" font-size="${FS_NAME.toFixed(1)}" fill="#334155" font-weight="600">${escapeHtml(line)}</text>`).join('');
 
     const nodes = items.map((m, i) => {
       const cx = cxOf(i);
       const tone = MS_TONE[m.status] || MS_TONE.planned;
-      const lines = wrapTwo(m.title);
-      const texts = lines.map((line, li) => `<text x="${cx.toFixed(1)}" y="${21 + li * 12}" text-anchor="middle" font-size="9.6" fill="#1e293b">${escapeHtml(line)}</text>`).join('');
+      const lines = wrapTwo(m.title, Math.max(10, Math.round(10 * S)));
+      const texts = lines.map((line, li) => `<text x="${cx.toFixed(1)}" y="${21 + li * 12 * S}" text-anchor="middle" font-size="${FS_NODE.toFixed(1)}" fill="#1e293b">${escapeHtml(line)}</text>`).join('');
       const cxFix = cx.toFixed(1);
+      const r = 4.8 * Math.min(1.8, Math.max(1, S));
       let dot;
       if (m.status === 'done') {
         // 已完成：绿色实心
-        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="4.8" fill="${tone}" stroke="#fff" stroke-width="1.6"/>`;
+        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="${r.toFixed(1)}" fill="${tone}" stroke="#fff" stroke-width="1.6"/>`;
       } else if (m.status === 'doing') {
         // 进行中：蓝色圆环 + 中心蓝芯，像「推进中」的同心圆
-        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="4.8" fill="#fff" stroke="${tone}" stroke-width="2.2"/>`
-          + `<circle cx="${cxFix}" cy="${AXIS}" r="1.9" fill="${tone}"/>`;
+        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="${r.toFixed(1)}" fill="#fff" stroke="${tone}" stroke-width="2.2"/>`
+          + `<circle cx="${cxFix}" cy="${AXIS}" r="${(r * 0.4).toFixed(1)}" fill="${tone}"/>`;
       } else if (m.status === 'risk') {
         // 高风险：红色实心 + 白色感叹号
-        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="5.2" fill="${tone}" stroke="#fff" stroke-width="1.6"/>`
+        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="${(r * 1.08).toFixed(1)}" fill="${tone}" stroke="#fff" stroke-width="1.6"/>`
           + `<text x="${cxFix}" y="${AXIS + 2.6}" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">!</text>`;
       } else if (m.status === 'delay') {
         // 已延期：浅橙底 + 加粗橙边
-        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="4.8" fill="#fef3e2" stroke="${tone}" stroke-width="2.4"/>`;
+        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="${r.toFixed(1)}" fill="#fef3e2" stroke="${tone}" stroke-width="2.4"/>`;
       } else {
-        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="4.8" fill="#fff" stroke="${tone}" stroke-width="2"/>`;
+        dot = `<circle cx="${cxFix}" cy="${AXIS}" r="${r.toFixed(1)}" fill="#fff" stroke="${tone}" stroke-width="2"/>`;
       }
       return `${texts}${dot}${m.is_key ? flag(cx) : ''}
-        <text x="${cxFix}" y="${AXIS + 16}" text-anchor="middle" font-size="8.6" fill="#64748b" font-family="monospace">${escapeHtml(String(m.happen_date).slice(5))}</text>`;
+        <text x="${cxFix}" y="${AXIS + 16}" text-anchor="middle" font-size="${FS_DATE.toFixed(1)}" fill="#64748b" font-family="monospace">${escapeHtml(String(m.happen_date).slice(5))}</text>`;
     }).join('');
 
     return `<div class="tl-row">
-      <svg width="${W}" height="${ROW}" viewBox="0 0 ${W} ${ROW}" style="display:block">
+      <svg width="${Math.round(W)}" height="${ROW}" viewBox="0 0 ${Math.round(W)} ${ROW}" style="display:block">
       ${head}
-      <line x1="126" y1="${AXIS}" x2="${x1}" y2="${AXIS}" stroke="#b9cbe4" stroke-width="3"/>
-      <path d="M ${x1} ${AXIS - 5.5} L ${x1 + 13} ${AXIS} L ${x1} ${AXIS + 5.5} Z" fill="#b9cbe4"/>
+      <line x1="${(126 * S).toFixed(1)}" y1="${AXIS}" x2="${x1}" y2="${AXIS}" stroke="#b9cbe4" stroke-width="3"/>
+      <path d="M ${x1} ${AXIS - 5.5} L ${(x1 + 13 * S).toFixed(1)} ${AXIS} L ${x1} ${AXIS + 5.5} Z" fill="#b9cbe4"/>
       ${nodes}
     </svg></div>`;
   }).join('');
@@ -567,6 +578,7 @@ function fragmentHtml(body, { width = 700, height = 4000, small = false } = {}) 
 function reportHtml(report, projectName, opts = {}) {
   const png = opts.mode === 'png';
   const mi = opts.mailImgs || null; // 邮件正文：Outlook 不渲染 SVG，图表改由 CID 内嵌图片承担
+  const tlW = opts.timelineWidth || 0; // 时间轴 SVG 可用宽度（0 = 用默认 688，PDF/PNG 版式不变）
   const mailFig = (cid) => `<div class="mail-fig"><img src="cid:${cid}" alt="" style="display:block;width:100%;max-width:100%;height:auto;border:0"></div>`;
   const r = report;
   const period = `${r.period.start} 至 ${r.period.end}`;
@@ -585,7 +597,7 @@ function reportHtml(report, projectName, opts = {}) {
   const bodyOf = {
     goal: () => (r.goal ? `<div class="goal">${escapeHtml(r.goal)}</div>` : '<p class="empty">项目目标尚未填写，可在「项目总览」补充</p>'),
     summary: () => (r.manual && r.manual.summary ? `<div class="one-line">${escapeHtml(r.manual.summary)}</div>` : '<p class="empty">本周总结未填写</p>'),
-    timeline: () => (mi && mi.timeline ? mailFig(mi.timeline) : svgTimeline(r.timeline || { tracks: [], total: 0 })),
+    timeline: () => (mi && mi.timeline ? mailFig(mi.timeline) : svgTimeline(r.timeline || { tracks: [], total: 0 }, tlW ? { width: tlW } : {})),
     charts: () => (mi && mi.charts ? mailFig(mi.charts) : chartsBody(charts)),
     // 关键风险只保留一句话概述，完整清单在「其他详细事项 · 风险明细」
     risks: () => `<div class="risk-line">${escapeHtml(r.riskSentence || '本期无超期事项与未闭环高风险问题，整体风险可控。')}</div>`,
@@ -896,7 +908,9 @@ async function weeklyReportEmail(report, opts = {}) {
   // 一张超长图会被邮件客户端整体缩成缩略图（在高分屏上特别明显地"小"），
   // 分段后每张图各自撑满阅读宽度，图与图对齐，邮件里居中展示。
   if (opts.mode === 'image') {
-    const fullHtml = reportHtml(report, name, { mode: 'png' });
+    // 图片版每个板块按 1000px 版面宽出图（与正文栏同宽、图内字号与文字版一致），
+    // 时间轴 SVG 也按该宽度铺满（否则只占 688px，右侧留大片空白）
+    const fullHtml = reportHtml(report, name, { mode: 'png', timelineWidth: IMG_SEG_W - 20 });
     const bodyStart = fullHtml.indexOf('<body>') + '<body>'.length;
     const bodyEnd = fullHtml.lastIndexOf('</body>');
     const body = fullHtml.slice(bodyStart, bodyEnd);
@@ -944,12 +958,14 @@ ${figs}
   const layout = normalizeLayout(report.layout, report);
   const CID = { timeline: 'timeline@cann-pmp', charts: 'charts@cann-pmp' };
   const images = [];
+  // 这两张图与正文同宽排版（1000px），邮件里 1:1 显示 → 图内字号与正文一致、左右与板块标题对齐
   if (!layout.hidden.includes('timeline')) {
-    const img = await sectionImage(svgTimeline(report.timeline || { tracks: [], total: 0 }), { width: 712, scale: 4, small: true });
+    const t = report.timeline || { tracks: [], total: 0 };
+    const img = await sectionImage(svgTimeline(t, { width: MAIL_FIG_W - 20 }), { width: MAIL_FIG_W, height: 8000, scale: 4, fullWidth: true });
     images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   if (!layout.hidden.includes('charts')) {
-    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: 712, scale: 4, small: true });
+    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: MAIL_FIG_W, height: 8000, scale: 4, fullWidth: true });
     images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   let html = reportHtml(report, name, {
