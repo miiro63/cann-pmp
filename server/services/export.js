@@ -548,27 +548,19 @@ const MAIL_FIG_CSS = `.mod-num { font-size: 12pt; } .ac-num { font-size: 11pt; }
     .mod-rate, .mod-subs, .ac-note, .mod-num small { font-size: 6.8pt; }
     .lg-pct { width: 30px; }`;
 
-// 图片版邮件用的字号：分段图会铺满阅读窗口（约 1488px），沿用 PDF 11pt 字号显得偏大，整体缩到 0.85 倍
-const IMG_COMPACT_CSS = `body { font-size: 9.3pt; } h1 { font-size: 16pt; } .meta { font-size: 8.6pt; }
-    h2 { font-size: 12pt; } table { font-size: 8.6pt; }
-    .goal { font-size: 9.3pt; } .one-line, .risk-line { font-size: 9.8pt; }
-    .sub-title { font-size: 9.8pt; } .tiny-note, .foot { font-size: 8pt; }
-    .empty { font-size: 8.6pt; } .chart-title { font-size: 8.6pt; } .chart-note { font-size: 7.4pt; }
-    .legend { font-size: 8pt; } .mod-name { font-size: 8.2pt; } .mod-rate { font-size: 7.4pt; }
-    .mod-num { font-size: 16pt; } .mod-num small { font-size: 7.4pt; } .mod-subs { font-size: 7.2pt; }
-    .ac-num { font-size: 15pt; } .ac-label { font-size: 8pt; } .ac-note { font-size: 7.2pt; }
-    .stack-legend { font-size: 7.2pt; } .risk-bars { font-size: 8pt; } .tl-legend { font-size: 7.6pt; }
-    .mx-lead { font-size: 7.4pt; } .sl-row { font-size: 7.6pt; }`;
+// 图片版邮件用的宽度：与文字版正文同宽（MAIL_CSS 的 body 宽度 1000px），
+// 且邮件里图片按 1:1 显示（max-width:1000px），这样图内字号与文字版逐项一致，
+// 不会再因 712px 版式被放大到 ~1480px 显示而显得字号翻倍。
+const IMG_SEG_W = 1000;
 
 /** 单独渲染一段正文（Excel 内嵌图表 / 邮件正文用），宽 700px 便于贴近 PDF 的横向比例 */
-function fragmentHtml(body, { width = 700, height = 4000, small = false, compact = false } = {}) {
+function fragmentHtml(body, { width = 700, height = 4000, small = false } = {}) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     @page { size: ${width}px ${height}px; margin: 0; }
     html, body { margin: 0; background: #fff; }
     body { padding: 10px; }
     ${REPORT_CSS_BODY}
     ${small ? MAIL_FIG_CSS : ''}
-    ${compact ? IMG_COMPACT_CSS : ''}
   </style></head><body>${body}</body></html>`;
 }
 
@@ -883,7 +875,7 @@ function splitSegmentHalves(segHtml) {
 
 /** 渲染一段分段图；太高就切两半再渲染（最多递归 3 层），返回数组 */
 async function renderSegmentImages(segHtml, depth = 0) {
-  const img = await sectionImage(segHtml, { width: 712, height: 6000, scale: 5, fullWidth: true, compact: true });
+  const img = await sectionImage(segHtml, { width: IMG_SEG_W, height: 8000, scale: 4, fullWidth: true });
   if (img.height <= SEG_MAX_H || depth >= 3) return [img];
   const halves = splitSegmentHalves(segHtml);
   if (!halves) return [img];
@@ -937,10 +929,10 @@ async function weeklyReportEmail(report, opts = {}) {
         images.push({ cid: `seg${idx}@cann-pmp`, name: `seg${idx}.png`, buffer: img.buffer });
       }
     }
-    const figs = images.map((im) => `<p class="mail-seg"><img src="cid:${im.cid}" width="100%" alt="" style="display:inline-block;width:100%;max-width:100%;height:auto;border:0"></p>`).join('\n');
+    const figs = images.map((im) => `<p class="mail-seg"><img src="cid:${im.cid}" width="${IMG_SEG_W}" alt="" style="display:inline-block;width:100%;max-width:${IMG_SEG_W}px;height:auto;border:0"></p>`).join('\n');
     const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
       body { margin: 0; padding: 0; background: #ffffff; }
-      .mail-wrap { max-width: 1500px; margin: 0 auto; padding: 8px 6px; }
+      .mail-wrap { width: ${IMG_SEG_W}px; max-width: 100%; margin: 0 auto; padding: 0 0 8px; }
       .mail-seg { margin: 0; padding: 0; text-align: center; }
     </style></head><body><div class="mail-wrap">
 ${figs}
