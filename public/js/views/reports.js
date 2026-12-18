@@ -236,7 +236,7 @@
               <div class="rp-chart-title">业务状态分布</div>
               <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
               <div class="rp-split">
-                <div class="rp-split-chart">${svgStacked(charts.statusChart, 290, 310)}</div>
+                <div class="rp-split-chart" data-rp-split="1"></div>
                 <div class="rp-split-legend">${statusLegend(charts.statusChart)}</div>
               </div>
             </div>
@@ -310,11 +310,24 @@
     </div>`;
   }
 
+  /** 业务状态分布：柱图按容器实际可用宽度渲染（SVG 宽度不会随 CSS 缩放，固定像素会留白或溢出） */
+  function mountSplitChart(scope, statusChart) {
+    scope.querySelectorAll('.rp-split-chart[data-rp-split]').forEach((box) => {
+      const w = Math.max(200, Math.round(box.clientWidth - 2));
+      box.innerHTML = svgStacked(statusChart, w, 310);
+    });
+  }
+
   function previewHtml(r) {
     const layout = normalizeLayout(r.layout, r);
     const visible = layout.order.filter((k) => !layout.hidden.includes(k));
     return `${docHead(r)}
       ${visible.map((k, i) => `<h4>${CN_NO[i] || i + 1}、${TITLE[k]}</h4>${sectionBody(k, r)}`).join('')}`;
+  }
+
+  /** 预览框写入 HTML 后，按容器宽度补画柱图 */
+  function mountPreview(scope, report) {
+    mountSplitChart(scope, (report && report.charts && report.charts.statusChart) || {});
   }
 
   // ---------- 周报编辑页 ----------
@@ -378,6 +391,7 @@
         ${hidden.length ? `<div class="rpe-hidden"><b>已隐藏板块</b>${hidden.map((k) => `<button type="button" class="btn btn-sm" data-restore="${k}">${TITLE[k]} · 恢复</button>`).join('')}<span class="tiny muted">恢复后排在末尾，可用 ↑↓ 调整位置</span></div>` : ''}
         <div class="rpe-foot">共 ${visible.length} 个板块 · 修改仅作用于本份周报，不影响项目数据。</div>`;
       bindDoc();
+      mountSplitChart(doc, (r.charts && r.charts.statusChart) || {});
     }
 
     function bindDoc() {
@@ -615,6 +629,7 @@
               const res = await App.api.post(`/projects/${pid}/reports/preview`, p);
               previewBox.className = 'report-preview';
               previewBox.innerHTML = previewHtml(res.report);
+              mountPreview(previewBox, res.report);
             } catch (e) {
               previewBox.className = '';
               previewBox.innerHTML = `<div class="auth-alert">${esc(e.message)}</div>`;

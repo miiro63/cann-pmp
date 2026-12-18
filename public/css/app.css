@@ -730,15 +730,16 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .rp-alert em { font-size: 9.5px; color: var(--muted-2); font-style: normal; }
 /* 业务状态分布：每种业务一行图例，避免十几条状态混在一起看不清归属 */
 /* 图例挪到柱状图右侧（与导出版一致），左柱右例；右侧较窄，业务名单独占一行 */
-.rp-split { display: flex; align-items: stretch; gap: 8px; }
-.rp-split-chart { flex: 0 0 auto; width: 290px; min-width: 0; }
-.rp-split-legend { flex: 1 1 auto; min-width: 0; padding-left: 6px; display: flex; flex-direction: column; justify-content: center; }
+.rp-split { display: flex; align-items: stretch; gap: 6px; }
+/* 柱图占约 73% 宽度，图例收窄到 27%（长文字自动换行） */
+.rp-split-chart { flex: 1 1 73%; min-width: 0; }
+.rp-split-legend { flex: 0 0 27%; min-width: 0; padding-left: 2px; display: flex; flex-direction: column; justify-content: center; }
 .rp-sl-rows { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line, #e5ebf5); }
 .rp-split-legend .rp-sl-rows { margin-top: 0; padding-top: 0; border-top: 0; }
-.rp-split-legend .rp-sl-row { display: block; font-size: 10px; color: var(--muted); line-height: 1.6; }
+.rp-split-legend .rp-sl-row { display: block; font-size: 9.5px; color: var(--muted); line-height: 1.55; }
 .rp-split-legend .rp-sl-row > b { display: block; width: auto; font-weight: 600; color: var(--ink-2); }
 .rp-split-legend .rp-sl-items { display: inline; }
-.rp-split-legend .rp-sl-items span { display: inline-block; white-space: nowrap; margin-right: 8px; }
+.rp-split-legend .rp-sl-items span { display: inline-block; white-space: normal; max-width: 100%; margin-right: 5px; overflow-wrap: anywhere; }
 .rp-sl-row { display: flex; align-items: baseline; gap: 6px; font-size: 10px; color: var(--muted); line-height: 1.7; }
 .rp-sl-row > b { flex: 0 0 48px; font-weight: 600; color: var(--ink-2); }
 .rp-sl-items { display: flex; flex-wrap: wrap; gap: 1px 9px; min-width: 0; }

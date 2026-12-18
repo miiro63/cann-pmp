@@ -434,8 +434,10 @@ function statusLegend(statusChart) {
 function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
   const sc = charts.statusChart || { groups: [], series: [], categories: [] };
   // 图例从柱状图下方挪到右侧：柱状图吃掉腾出来的高度，整张卡片的高度保持不变
-  const legW = Math.max(148, Math.min(300, Math.round(boxW * 0.4)));
-  const chartW = Math.max(180, boxW - legW - 10);
+  // 图例列收窄到约 30%（文字长时靠换行），把横向空间尽量让给柱状图
+  const legRatio = 0.27;   // 图例列占 27%，柱状图列占 73%
+  const legW = Math.round(boxW * legRatio);
+  const chartW = Math.max(180, boxW - legW - 8);
   const chartH = height + 120;   // 120：补回原「柱图 + 下方图例块」的总高，图例挪到右侧后整张卡片高度基本不变
   return `${moduleCards(charts)}
     ${alertCards(charts)}
@@ -443,8 +445,8 @@ function chartsBody(charts, { width = 430, height = 176, boxW = 446 } = {}) {
       <td class="cb-main">
         <div class="chart-title">业务状态分布</div>
         <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
-        <table class="chart-split"><tr>
-          <td class="cs-chart" style="width:${chartW}px">${svgStacked(sc, { width: Math.min(width, chartW), height: chartH })}</td>
+        <table class="chart-split${boxW >= 600 ? ' narrow' : ''}"><colgroup><col class="cs-col-chart"><col class="cs-col-legend"></colgroup><tr>
+          <td class="cs-chart">${svgStacked(sc, { width: Math.min(width, chartW), height: chartH })}</td>
           <td class="cs-legend">${statusLegend(charts.statusChart)}</td>
         </tr></table>
       </td>
@@ -521,12 +523,20 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     /* 业务状态分布：柱图在左、图例在右（图例原来在柱图下方，占了整块高度） */
     .chart-2col .chart-split { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 2px 0 0; }
     .chart-2col .chart-split td { padding: 0; border: 0; background: transparent; vertical-align: middle; }
-    .chart-2col .chart-split td.cs-legend { padding-left: 10px; }
+    /* fixed 布局下首列没有 col 宽度，weasyprint 会把它撑成「内容宽」，导致图例列没被收窄 → 用 colgroup 钉死两列 */
+    /* 列宽（百分比，两列合计 100%）：柱状图占 73%，图例收窄到 27%（长文字自动换行） */
+    .chart-2col .chart-split col.cs-col-chart { width: 73%; }
+    .chart-2col .chart-split col.cs-col-legend { width: 27%; }
+    .chart-2col .chart-split td.cs-legend { padding-left: 8px; }
     .chart-2col .chart-split .sl-rows { margin-top: 0; border-top: 0; padding-top: 0; }
-    .chart-2col .chart-split .sl-row { font-size: 8.2pt; line-height: 1.6; }
-    /* 右侧图例列较窄：业务名单独占一行，状态条目紧跟其后，不再左右挤 */
+    /* 图例列较窄：字号小一档，业务名独占一行，状态条目按列宽自然折行 */
+    .chart-2col .chart-split .sl-row { font-size: 7.4pt; line-height: 1.45; }
+    /* 更窄的图例列（宽版邮件/Excel）再小半档 */
+    .chart-2col .chart-split.narrow .sl-row { font-size: 6.6pt; line-height: 1.45; }
     .chart-2col .chart-split .sl-row > b { display: block; width: auto; }
-    .chart-2col .chart-split .sl-items span { margin-right: 7px; }
+    .chart-2col .chart-split .sl-items { display: inline; }
+    .chart-2col .chart-split .sl-items span { display: inline-block; white-space: normal; max-width: 100%; margin-right: 4px; overflow-wrap: anywhere; }
+    .chart-2col .chart-split .sl-items span i { margin-right: 2px; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 8.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
     .risk-bars { font-size: 9.2pt; }
