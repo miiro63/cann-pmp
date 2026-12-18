@@ -434,21 +434,21 @@ function chartsBody(charts, { width = 430, height = 176 } = {}) {
 }
 
 // 周报正文样式：PDF、长图、Excel 内嵌图三处共用一份
-const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans SC", sans-serif; color: #1e293b; font-size: 9.6pt; line-height: 1.62; }
-    .brand { font-size: 8.5pt; letter-spacing: 2px; color: #1d4ed8; font-weight: 700; }
-    h1 { font-size: 20pt; margin: 4px 0 2px; color: #0f172a; }
+const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans SC", sans-serif; color: #1e293b; font-size: 11pt; line-height: 1.66; }
+    .brand { font-size: 9pt; letter-spacing: 2px; color: #1d4ed8; font-weight: 700; text-align: center; }
+    h1 { font-size: 24pt; margin: 6px 0 4px; color: #0f172a; text-align: center; line-height: 1.35; }
     .sub { color: #64748b; font-size: 9pt; margin-bottom: 12px; }
-    .meta { display: flex; gap: 20px; font-size: 8.8pt; color: #475569; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 14px; }
-    h2 { font-size: 12pt; margin: 16px 0 8px; padding-left: 8px; border-left: 3px solid #1d4ed8; color: #0f172a; page-break-after: avoid; }
-    table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 8.6pt; }
-    th { background: #eff6ff; color: #1e3a8a; text-align: left; padding: 6px 8px; border: 1px solid #dbeafe; font-weight: 600; }
-    td { padding: 5px 8px; border: 1px solid #e2e8f0; vertical-align: top; }
+    .meta { text-align: center; font-size: 10pt; color: #64748b; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 18px; }
+    h2 { font-size: 14pt; margin: 0 0 10px; padding-left: 9px; border-left: 3px solid #1d4ed8; color: #0f172a; page-break-after: avoid; }
+    table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 10pt; }
+    th { background: #eff6ff; color: #1e3a8a; text-align: left; padding: 7px 9px; border: 1px solid #dbeafe; font-weight: 600; }
+    td { padding: 6px 9px; border: 1px solid #e2e8f0; vertical-align: top; }
     tr:nth-child(even) td { background: #f8fafc; }
-    .empty { color: #94a3b8; font-size: 8.6pt; margin: 4px 0 10px; }
+    .empty { color: #94a3b8; font-size: 10pt; margin: 4px 0 10px; }
     .manual { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; margin: 6px 0; white-space: pre-wrap; }
-    .goal { background: linear-gradient(180deg,#f5f8ff,#ffffff); border: 1px solid #dbe6f7; border-left: 4px solid #1d4ed8; border-radius: 6px; padding: 11px 14px; margin: 6px 0; white-space: pre-wrap; font-size: 9.8pt; }
-    .one-line { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 10pt; color: #0f172a; }
-    .risk-line { background: #fff7f7; border: 1px solid #f3d4d4; border-left: 4px solid #cf2b2b; border-radius: 6px; padding: 10px 13px; font-size: 10.2pt; color: #7f1d1d; font-weight: 600; }
+    .goal { background: linear-gradient(180deg,#f5f8ff,#ffffff); border: 1px solid #dbe6f7; border-left: 4px solid #1d4ed8; border-radius: 6px; padding: 11px 14px; margin: 6px 0; white-space: pre-wrap; font-size: 11pt; }
+    .one-line { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px 12px; font-size: 11.5pt; color: #0f172a; }
+    .risk-line { background: #fff7f7; border: 1px solid #f3d4d4; border-left: 4px solid #cf2b2b; border-radius: 6px; padding: 10px 13px; font-size: 11.5pt; color: #7f1d1d; font-weight: 600; }
     .risk-meta { font-size: 8.4pt; color: #94a3b8; margin-top: 4px; }
     .risk-list { list-style: none; margin: 7px 0 0; padding: 0; }
     .risk-list li { position: relative; padding: 2px 0 2px 15px; font-size: 9.6pt; color: #334155; line-height: 1.55; }
@@ -459,31 +459,31 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .risk-list li.risk::before { background: #cf2b2b; }
     .risk-list li.delay::before { background: #e11d48; }
     .risk-list .rk-meta { color: #94a3b8; font-size: 8.4pt; margin-left: 6px; }
-    .sub-title { font-size: 9.8pt; font-weight: 700; color: #334155; margin: 8px 0 4px; padding-left: 7px; border-left: 3px solid #1d4ed8; line-height: 1.3; }
+    .sub-title { font-size: 11.5pt; font-weight: 700; color: #334155; margin: 12px 0 5px; padding-left: 7px; border-left: 3px solid #1d4ed8; line-height: 1.3; }
     .charts { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 4px; width: 100%; }
     .chart-box { border: 1px solid #e8eef7; border-radius: 8px; padding: 9px 10px; background: #fcfdff; box-sizing: border-box; display: flex; flex-direction: column; }
-    .chart-title { font-size: 9pt; font-weight: 600; color: #334155; margin-bottom: 4px; }
-    .chart-note { font-size: 7.6pt; color: #94a3b8; }
-    .legend { font-size: 8.4pt; width: 100%; margin-top: 4px; }
+    .chart-title { font-size: 10pt; font-weight: 600; color: #334155; margin-bottom: 4px; }
+    .chart-note { font-size: 8.6pt; color: #94a3b8; }
+    .legend { font-size: 9.4pt; width: 100%; margin-top: 4px; }
     .lg-row { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
     .lg-row i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
     .lg-name { flex: 1; color: #475569; }
     .lg-val { font-weight: 700; color: #0f172a; }
-    .lg-pct { color: #94a3b8; width: 32px; text-align: right; }
+    .lg-pct { color: #94a3b8; width: 38px; text-align: right; }
     .mod-cards { display: flex; gap: 6px; width: 100%; }
     .mod-card { flex: 1 1 0; min-width: 0; border: 1px solid #e8eef7; border-radius: 7px; padding: 8px 9px; background: #fcfdff; box-sizing: border-box; }
     .mod-top { display: flex; justify-content: space-between; align-items: baseline; }
-    .mod-name { font-size: 8.6pt; color: #475569; font-weight: 600; }
-    .mod-rate { font-size: 7.4pt; color: #94a3b8; }
-    .mod-num { font-size: 17pt; font-weight: 700; color: #0f172a; line-height: 1.2; }
-    .mod-num small { font-size: 7.6pt; color: #94a3b8; font-weight: 400; margin-left: 2px; }
-    .mod-subs { display: flex; gap: 7px; font-size: 7.4pt; color: #64748b; margin-top: 2px; }
+    .mod-name { font-size: 9.6pt; color: #475569; font-weight: 600; }
+    .mod-rate { font-size: 8.4pt; color: #94a3b8; }
+    .mod-num { font-size: 19pt; font-weight: 700; color: #0f172a; line-height: 1.2; }
+    .mod-num small { font-size: 8.6pt; color: #94a3b8; font-weight: 400; margin-left: 2px; }
+    .mod-subs { display: flex; gap: 7px; font-size: 8.4pt; color: #64748b; margin-top: 2px; }
     .mod-subs b { color: #1d4ed8; }
     .alert-cards { display: flex; gap: 6px; width: 100%; margin-top: 6px; }
     .alert-card-x { flex: 1 1 0; min-width: 0; border: 1px solid #e8eef7; border-radius: 7px; padding: 7px 9px; background: #fff; box-sizing: border-box; }
-    .ac-num { font-size: 15pt; font-weight: 700; line-height: 1.15; }
-    .ac-label { font-size: 8.2pt; color: #475569; }
-    .ac-note { font-size: 7.2pt; color: #94a3b8; }
+    .ac-num { font-size: 17pt; font-weight: 700; line-height: 1.15; }
+    .ac-label { font-size: 9.2pt; color: #475569; }
+    .ac-note { font-size: 8.2pt; color: #94a3b8; }
     /* 两卡用表格骨架：同一行单元格天然等高，左右底边对齐；td 上直接画卡片边框 */
     .chart-2col { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; margin: 8px 0 2px; }
     .chart-2col td { padding: 9px 10px; border: 1px solid #e8eef7; background: #fcfdff; vertical-align: top; }
@@ -491,33 +491,34 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col td.cb-main { border-radius: 8px; }
     .chart-2col td.cb-side { width: 214px; border-radius: 8px; }
     .chart-2col td.cb-gap { width: 8px; padding: 0; border: 0; background: transparent; }
-    .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 7.2pt; color: #64748b; margin-top: 2px; }
+    .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 8.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }
-    .risk-bars { font-size: 8pt; }
+    .risk-bars { font-size: 9.2pt; }
     .rb-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-    .rb-name { width: 42px; color: #475569; }
+    .rb-name { width: 50px; color: #475569; }
     .rb-track { flex: 1; height: 8px; background: #eef2f8; border-radius: 4px; overflow: hidden; }
     .rb-track i { display: block; height: 8px; border-radius: 4px; }
-    .rb-val { width: 20px; text-align: right; font-weight: 700; color: #0f172a; }
+    .rb-val { width: 24px; text-align: right; font-weight: 700; color: #0f172a; }
     .timeline-rows { margin: 4px 0 0; }
     .tl-row { break-inside: avoid; page-break-inside: avoid; }
-    .tl-legend { display: flex; gap: 14px; font-size: 7.8pt; color: #64748b; margin-top: 2px; }
+    .tl-legend { display: flex; gap: 14px; font-size: 8.8pt; color: #64748b; margin-top: 2px; }
     .tl-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: -1px; }
     .matrix-table th.mx-name { width: 22%; }
     .mx-name { white-space: nowrap; }
-    .mx-lead { font-size: 7.4pt; color: #1d4ed8; border: 1px solid #cddcf5; border-radius: 8px; padding: 0 4px; margin-left: 4px; }
+    .mx-lead { font-size: 8.4pt; color: #1d4ed8; border: 1px solid #cddcf5; border-radius: 8px; padding: 0 4px; margin-left: 4px; }
     .mx-none { color: #cbd5e1; }
     td.warn { color: #cf2b2b; font-weight: 700; }
     .mono { font-family: monospace; }
-    .tiny-note { font-size: 7.8pt; color: #94a3b8; margin-top: 4px; }
+    .tiny-note { font-size: 9pt; color: #94a3b8; margin-top: 4px; }
     .sec { break-inside: auto; }
+    .sec + .sec { margin-top: 26px; }
     .sec-charts { break-inside: avoid; page-break-inside: avoid; }
     .sec-risks { break-inside: avoid; page-break-inside: avoid; }
-    .foot { margin-top: 16px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 8pt; }
+    .foot { margin-top: 20px; padding-top: 8px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 9pt; }
     .sl-rows { margin-top: 8px; border-top: 1px dashed #e5ebf5; padding-top: 6px; }
     /* 用行内流而不是 flex：weasyprint 的 flex 收缩计算会让图例提前折行 */
-    .sl-row { display: block; font-size: 7.6pt; color: #475569; line-height: 1.7; }
-    .sl-row > b { display: inline-block; width: 50px; font-weight: 600; color: #334155; }
+    .sl-row { display: block; font-size: 8.8pt; color: #475569; line-height: 1.7; }
+    .sl-row > b { display: inline-block; width: 60px; font-weight: 600; color: #334155; }
     .sl-items { display: inline; }
     .sl-items span { display: inline-block; white-space: nowrap; margin-right: 9px; }
     .sl-items i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; vertical-align: 1px; }
@@ -545,7 +546,7 @@ function fragmentHtml(body, { width = 700, height = 4000 } = {}) {
 function reportHtml(report, projectName, opts = {}) {
   const png = opts.mode === 'png';
   const mi = opts.mailImgs || null; // 邮件正文：Outlook 不渲染 SVG，图表改由 CID 内嵌图片承担
-  const mailFig = (cid) => `<div class="mail-fig"><img src="cid:${cid}" width="688" alt="" style="display:block;width:100%;max-width:688px;height:auto;border:0"></div>`;
+  const mailFig = (cid) => `<div class="mail-fig"><img src="cid:${cid}" alt="" style="display:block;width:100%;max-width:100%;height:auto;border:0"></div>`;
   const r = report;
   const period = `${r.period.start} 至 ${r.period.end}`;
   const charts = r.charts || reportCharts(r);
@@ -594,9 +595,8 @@ function reportHtml(report, projectName, opts = {}) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${reportCss(png)}</style></head><body>
 
     <div class="brand">CANN PROJECT MANAGEMENT PLATFORM</div>
-    <h1>${escapeHtml(projectName)}周报</h1>
-    <div class="sub">统计周期 ${period}（北京时间）</div>
-    <div class="meta"><span>项目编号：${escapeHtml(r.project.code || '—')}</span><span>项目负责人：${escapeHtml(r.project.owner_name || '—')}</span><span>生成时间：${fmtDateTime(r.generatedAt)}</span></div>
+    <h1>${escapeHtml(projectName)}周报（${r.period.start} ~ ${r.period.end}）</h1>
+    <div class="meta">统计周期 ${period}（北京时间）　｜　项目编号：${escapeHtml(r.project.code || '—')}　｜　项目负责人：${escapeHtml(r.project.owner_name || '—')}　｜　生成时间：${fmtDateTime(r.generatedAt)}</div>
 
     ${content}
 
@@ -701,8 +701,11 @@ async function weeklyReportPng(report) {
 // Outlook 用 Word 引擎渲染，不支持 flex 与渐变，也不渲染 SVG：正文沿用周报 HTML，
 // 只追加少量降级样式，并把时间轴 / 图表两个板块换成 CID 内嵌 PNG。
 const MAIL_CSS = `
-    .meta { display: block; }
-    .meta span { display: inline-block; margin-right: 18px; white-space: nowrap; }
+    /* Outlook 用 Word 引擎：flex / 渐变 / SVG 均不支持，以下为降级与统一字体 */
+    body, h1, h2, h3, th, td, p, span, div, li {
+      font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    }
+    body { max-width: 1000px; margin: 0 auto; padding: 10px 6px; }
     .goal { background: #f5f8ff; }
     .mail-fig { margin: 4px 0; }
 `;
@@ -778,18 +781,32 @@ function buildEml({ subject, html, images = [] }) {
  * 邮件导出：正文与周报预览 / PDF 同一套 HTML（同数据、同版式、同板块顺序）。
  * 发件人、收件人均留空；主题为【请阅】项目名周报（周期）。
  */
-async function weeklyReportEmail(report) {
+async function weeklyReportEmail(report, opts = {}) {
   const name = report.project.name;
+  const subject = `【请阅】${name}周报（${report.period.start} ~ ${report.period.end}）`;
+
+  // 全篇图片版：整份周报按 PNG 长图样式渲染成一张大图，邮件正文只有这一张图
+  if (opts.mode === 'image') {
+    const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const outPath = path.join(tmpDir, `${uid()}.png`);
+    await htmlToPng(reportHtml(report, name, { mode: 'png' }), outPath, 4);
+    const buffer = fs.readFileSync(outPath);
+    try { fs.unlinkSync(outPath); } catch { /* ignore */ }
+    const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>body { margin: 0; padding: 0; background: #ffffff; }</style></head><body><p style="margin:0"><img src="cid:report@cann-pmp" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></body></html>`;
+    return buildEml({ subject, html, images: [{ cid: 'report@cann-pmp', name: 'report.png', buffer }] });
+  }
+
   const charts = report.charts || reportCharts(report);
   const layout = normalizeLayout(report.layout, report);
   const CID = { timeline: 'timeline@cann-pmp', charts: 'charts@cann-pmp' };
   const images = [];
   if (!layout.hidden.includes('timeline')) {
-    const img = await sectionImage(svgTimeline(report.timeline || { tracks: [], total: 0 }), { width: 712 });
+    const img = await sectionImage(svgTimeline(report.timeline || { tracks: [], total: 0 }), { width: 712, scale: 4 });
     images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer });
   }
   if (!layout.hidden.includes('charts')) {
-    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: 712 });
+    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: 712, scale: 4 });
     images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer });
   }
   let html = reportHtml(report, name, {
@@ -801,15 +818,15 @@ async function weeklyReportEmail(report) {
   // <section> 在部分邮件客户端属未知标签，换成 div（样式类不变，观感一致）
   html = html.replace(/<section class="sec/g, '<div class="sec').replace(/<\/section>/g, '</div>');
   html = html.replace('</style>', `${MAIL_CSS}</style>`);
-  const subject = `【请阅】${name}周报（${report.period.start} ~ ${report.period.end}）`;
   return buildEml({ subject, html, images });
 }
 
 /** 板块内容单独出图（Excel 内嵌用），与 PDF 的 SVG 画法完全一致 */
-async function sectionImage(bodyHtml, opts = {}) {  const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
+async function sectionImage(bodyHtml, opts = {}) {
+  const tmpDir = path.join(__dirname, '..', '..', 'data', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const outPath = path.join(tmpDir, `${uid()}.png`);
-  await htmlToPng(fragmentHtml(bodyHtml, opts), outPath, 2);
+  await htmlToPng(fragmentHtml(bodyHtml, opts), outPath, opts.scale || 2);
   const buffer = fs.readFileSync(outPath);
   try { fs.unlinkSync(outPath); } catch { /* ignore */ }
   return { buffer, ...pngSize(buffer) };
@@ -858,11 +875,11 @@ async function weeklyReportExcel(report) {
   };
 
   // ---------- 抬头 ----------
-  const titleRow = ws.addRow([`${report.project.name}周报`]);
-  mergeRow(titleRow, titleRow.getCell(1).value, { font: { bold: true, size: 16, color: { argb: TITLE_TEXT } }, height: 34 });
+  const titleRow = ws.addRow([`${report.project.name}周报（${report.period.start} ~ ${report.period.end}）`]);
+  mergeRow(titleRow, titleRow.getCell(1).value, { font: { bold: true, size: 18, color: { argb: TITLE_TEXT } }, align: 'center', height: 36 });
 
-  const metaRow = ws.addRow([`项目编号：${report.project.code || '—'}    项目负责人：${report.project.owner_name || '—'}    统计周期：${report.period.start} ~ ${report.period.end}    生成时间：${fmtDateTime(report.generatedAt)}`]);
-  mergeRow(metaRow, metaRow.getCell(1).value, { font: { size: 10, color: { argb: SUBTLE_TEXT } }, height: 22 });
+  const metaRow = ws.addRow([`统计周期：${report.period.start} 至 ${report.period.end}（北京时间）    项目编号：${report.project.code || '—'}    项目负责人：${report.project.owner_name || '—'}    生成时间：${fmtDateTime(report.generatedAt)}`]);
+  mergeRow(metaRow, metaRow.getCell(1).value, { font: { size: 10, color: { argb: SUBTLE_TEXT } }, align: 'center', height: 22 });
 
   const section = (no, name, note) => {
     blank();

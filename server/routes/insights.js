@@ -162,12 +162,14 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (
   const filename = `${req.project.name}-周报-${row.period_start}-${row.period_end}`;
   try {
     if (format === 'eml') {
-      const buf = await exporter.weeklyReportEmail(stats);
+      // mode=image：全篇按图片内嵌（文字不可选但观感 100% 还原）；默认 html：正文为可读文字 + 图表内嵌图片
+      const mailMode = req.query.mode === 'image' ? 'image' : 'html';
+      const buf = await exporter.weeklyReportEmail(stats, { mode: mailMode });
       res.setHeader('Content-Type', 'message/rfc822');
       res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename + '.eml')}`);
       res.setHeader('Content-Length', buf.length);
       res.end(buf);
-      auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `导出周报邮件（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
+      auth.writeAudit({ user_id: req.user.id, user_name: req.user.name, user_emp_no: req.user.emp_no, action: 'report_download', project_id: req.project.id, module: 'reports', record_id: row.id, description: `导出周报邮件${mailMode === 'image' ? '（全篇图片版）' : ''}（${row.period_start} ~ ${row.period_end}）`, ip: req.ip });
     } else if (format === 'png') {
       const filePath = await exporter.weeklyReportPng(stats);
       const buf = require('fs').readFileSync(filePath);
