@@ -20,6 +20,12 @@ function fmtDate(iso) {
   return fmtDateTime(iso).slice(0, 10);
 }
 
+/** 标题用的短日期：2026-11-30 ~ 2026-12-06 → 11/30-12/06 */
+function shortPeriod(start, end) {
+  const p = (d) => { const m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? `${m[1]}/${m[2]}` : String(d || ''); };
+  return `${p(start)}-${p(end)}`;
+}
+
 // 任何以 _date / _at / _time 结尾的字段都按北京时间格式化，避免新增字段时漏改。
 const DATE_KEY = /(_date|_at|_time)$/;
 
@@ -436,7 +442,7 @@ function chartsBody(charts, { width = 430, height = 176 } = {}) {
 // 周报正文样式：PDF、长图、Excel 内嵌图三处共用一份
 const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans SC", sans-serif; color: #1e293b; font-size: 11pt; line-height: 1.66; }
     .brand { font-size: 9pt; letter-spacing: 2px; color: #1d4ed8; font-weight: 700; text-align: center; }
-    h1 { font-size: 24pt; margin: 6px 0 4px; color: #0f172a; text-align: center; line-height: 1.35; }
+    h1 { font-size: 19pt; margin: 6px 0 4px; color: #0f172a; text-align: center; line-height: 1.35; overflow-wrap: anywhere; }
     .sub { color: #64748b; font-size: 9pt; margin-bottom: 12px; }
     .meta { text-align: center; font-size: 10pt; color: #64748b; border-top: 2px solid #1d4ed8; border-bottom: 1px solid #e2e8f0; padding: 8px 0; margin-bottom: 18px; }
     h2 { font-size: 14pt; margin: 0 0 10px; padding-left: 9px; border-left: 3px solid #1d4ed8; color: #0f172a; page-break-after: avoid; }
@@ -533,13 +539,22 @@ function reportCss(png) {
   return `${png ? PAGE_PNG : PAGE_PDF}\n${REPORT_CSS_BODY}`;
 }
 
-/** 单独渲染一段正文（Excel 内嵌图表用），宽 700px 便于贴近 PDF 的横向比例 */
-function fragmentHtml(body, { width = 700, height = 4000 } = {}) {
+// 邮件正文里的图按「固定显示像素」排版：字比正文小一号（约 10.4px），不会压过 14pt 的小标题
+const MAIL_FIG_W = 640;
+// 邮件正文里的图（显示宽 640px）字号：比正文小一号，绝不压过小标题（正文 11pt / 小标题 14pt）
+const MAIL_FIG_CSS = `.mod-num { font-size: 12pt; } .ac-num { font-size: 11pt; } .chart-title { font-size: 8pt; }
+    .mod-name, .ac-label, .chart-note, .legend, .risk-bars, .tl-legend, .stack-legend, .sl-row { font-size: 7.6pt; }
+    .mod-rate, .mod-subs, .ac-note, .mod-num small { font-size: 6.8pt; }
+    .lg-pct { width: 30px; }`;
+
+/** 单独渲染一段正文（Excel 内嵌图表 / 邮件正文用），宽 700px 便于贴近 PDF 的横向比例 */
+function fragmentHtml(body, { width = 700, height = 4000, small = false } = {}) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     @page { size: ${width}px ${height}px; margin: 0; }
     html, body { margin: 0; background: #fff; }
     body { padding: 10px; }
     ${REPORT_CSS_BODY}
+    ${small ? MAIL_FIG_CSS : ''}
   </style></head><body>${body}</body></html>`;
 }
 
@@ -595,7 +610,7 @@ function reportHtml(report, projectName, opts = {}) {
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>${reportCss(png)}</style></head><body>
 
     <div class="brand">CANN PROJECT MANAGEMENT PLATFORM</div>
-    <h1>${escapeHtml(projectName)}周报（${r.period.start} ~ ${r.period.end}）</h1>
+    <h1>${escapeHtml(projectName)}周报（${shortPeriod(r.period.start, r.period.end)}）</h1>
     <div class="meta">统计周期 ${period}（北京时间）　｜　项目编号：${escapeHtml(r.project.code || '—')}　｜　项目负责人：${escapeHtml(r.project.owner_name || '—')}　｜　生成时间：${fmtDateTime(r.generatedAt)}</div>
 
     ${content}
@@ -705,7 +720,7 @@ const MAIL_CSS = `
     body, h1, h2, h3, th, td, p, span, div, li {
       font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     }
-    body { max-width: 1000px; margin: 0 auto; padding: 10px 6px; }
+    body { max-width: 820px; margin: 0 auto; padding: 10px 6px; }
     .goal { background: #f5f8ff; }
     .mail-fig { margin: 4px 0; }
 `;
@@ -783,7 +798,7 @@ function buildEml({ subject, html, images = [] }) {
  */
 async function weeklyReportEmail(report, opts = {}) {
   const name = report.project.name;
-  const subject = `【请阅】${name}周报（${report.period.start} ~ ${report.period.end}）`;
+  const subject = `【请阅】${name}周报（${shortPeriod(report.period.start, report.period.end)}）`;
 
   // 全篇图片版：整份周报按 PNG 长图样式渲染成一张大图，邮件正文只有这一张图
   if (opts.mode === 'image') {
@@ -793,7 +808,12 @@ async function weeklyReportEmail(report, opts = {}) {
     await htmlToPng(reportHtml(report, name, { mode: 'png' }), outPath, 4);
     const buffer = fs.readFileSync(outPath);
     try { fs.unlinkSync(outPath); } catch { /* ignore */ }
-    const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>body { margin: 0; padding: 0; background: #ffffff; }</style></head><body><p style="margin:0"><img src="cid:report@cann-pmp" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></body></html>`;
+    // 图片版宽度口径：不写死 100%（14 寸屏与 16 寸屏观感差一倍），也不写死像素（高分屏会糊）。
+    // 用阅读栏宽上限 820px + 100% 自适应，小屏按比例缩、大屏不无限拉宽，文字密度接近 PDF 阅读比例。
+    const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+      body { margin: 0; padding: 0; background: #ffffff; }
+      .mail-wrap { max-width: 820px; margin: 0 auto; padding: 8px 6px; }
+    </style></head><body><div class="mail-wrap"><p style="margin:0"><img src="cid:report@cann-pmp" alt="${escapeHtml(name)}周报" style="display:block;width:100%;max-width:100%;height:auto;border:0"></p></div></body></html>`;
     return buildEml({ subject, html, images: [{ cid: 'report@cann-pmp', name: 'report.png', buffer }] });
   }
 
@@ -802,12 +822,12 @@ async function weeklyReportEmail(report, opts = {}) {
   const CID = { timeline: 'timeline@cann-pmp', charts: 'charts@cann-pmp' };
   const images = [];
   if (!layout.hidden.includes('timeline')) {
-    const img = await sectionImage(svgTimeline(report.timeline || { tracks: [], total: 0 }), { width: 712, scale: 4 });
-    images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer });
+    const img = await sectionImage(svgTimeline(report.timeline || { tracks: [], total: 0 }), { width: 712, scale: 4, small: true });
+    images.push({ cid: CID.timeline, name: 'timeline.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   if (!layout.hidden.includes('charts')) {
-    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: 712, scale: 4 });
-    images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer });
+    const img = await sectionImage(chartsBody(charts, { height: 186 }), { width: 712, scale: 4, small: true });
+    images.push({ cid: CID.charts, name: 'charts.png', buffer: img.buffer, w: MAIL_FIG_W });
   }
   let html = reportHtml(report, name, {
     mailImgs: {
@@ -817,6 +837,11 @@ async function weeklyReportEmail(report, opts = {}) {
   });
   // <section> 在部分邮件客户端属未知标签，换成 div（样式类不变，观感一致）
   html = html.replace(/<section class="sec/g, '<div class="sec').replace(/<\/section>/g, '</div>');
+  // 正文版图片：固定 640px 显示（高分屏由 4 倍像素保清晰），随邮件正文栏居中，不随窗口宽度变形
+  html = html.replace(/<img src="cid:timeline@cann-pmp"[^>]*>/,
+    `<img src="cid:timeline@cann-pmp" alt="" width="640" style="display:block;margin:0 auto;width:640px;max-width:100%;height:auto;border:0">`);
+  html = html.replace(/<img src="cid:charts@cann-pmp"[^>]*>/,
+    `<img src="cid:charts@cann-pmp" alt="" width="640" style="display:block;margin:0 auto;width:640px;max-width:100%;height:auto;border:0">`);
   html = html.replace('</style>', `${MAIL_CSS}</style>`);
   return buildEml({ subject, html, images });
 }
@@ -875,7 +900,7 @@ async function weeklyReportExcel(report) {
   };
 
   // ---------- 抬头 ----------
-  const titleRow = ws.addRow([`${report.project.name}周报（${report.period.start} ~ ${report.period.end}）`]);
+  const titleRow = ws.addRow([`${report.project.name}周报（${shortPeriod(report.period.start, report.period.end)}）`]);
   mergeRow(titleRow, titleRow.getCell(1).value, { font: { bold: true, size: 18, color: { argb: TITLE_TEXT } }, align: 'center', height: 36 });
 
   const metaRow = ws.addRow([`统计周期：${report.period.start} 至 ${report.period.end}（北京时间）    项目编号：${report.project.code || '—'}    项目负责人：${report.project.owner_name || '—'}    生成时间：${fmtDateTime(report.generatedAt)}`]);
@@ -1013,4 +1038,4 @@ async function weeklyReportExcel(report) {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
-module.exports = { exportExcel, exportCsv, weeklyReportPdf, weeklyReportPng, weeklyReportExcel, weeklyReportEmail, reportHtml, fmtDateTime, fmtDate };
+module.exports = { exportExcel, exportCsv, weeklyReportPdf, weeklyReportPng, weeklyReportExcel, weeklyReportEmail, reportHtml, shortPeriod, fmtDateTime, fmtDate };

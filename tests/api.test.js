@@ -197,8 +197,10 @@ test('周报邮件导出：.eml 收发件人为空、主题【请阅】、正文
   const subjMatch = head.match(/^Subject: ([\s\S]*?)\r?\n(?=[A-Za-z-]+:)/m);
   assert.ok(subjMatch, '应有 Subject 头');
   const subject = subjMatch[1].split(/\r?\n /).map((w) => Buffer.from(w.replace(/=\?UTF-8\?B\?|\?=/g, ''), 'base64').toString('utf8')).join('');
-  assert.match(subject, /^【请阅】.+周报（\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2}）$/);
-  assert.ok(subject.includes(`${def.data.start} ~ ${def.data.end}`), '主题应包含统计周期');
+  // 标题日期格式：mm/dd-mm/dd
+  assert.match(subject, /^【请阅】.+周报（\d{2}\/\d{2}-\d{2}\/\d{2}）$/);
+  const mmdd = (d) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
+  assert.ok(subject.includes(`${mmdd(def.data.start)}-${mmdd(def.data.end)}`), '主题应包含统计周期（mm/dd-mm/dd）');
 
   // 内嵌图片：时间轴与图表各一张 PNG，用 CID 引用
   assert.equal((text.match(/Content-ID: <timeline@cann-pmp>/g) || []).length, 1, '应有时间轴图片');
