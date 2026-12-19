@@ -4,6 +4,47 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { db, nowISO, uid } = require('../db');
+
+/**
+ * Python 解释器解析：项目依赖（weasyprint / pypdfium2 / pillow）可能只装在
+ * pyenv / venv / conda 的 python3 里，系统 /usr/bin/python3 未必有。
+ * 直接 spawn('python3') 会随 PATH 漂移（交互 shell 有 pyenv，systemd 启动就没有），
+ * 所以这里按顺序探测，选第一个能 import 依赖的解释器，并缓存结果。
+ */
+let _pyCache = null;
+function resolvePython() {
+  if (_pyCache) return _pyCache;
+  const { spawnSync } = require('child_process');
+  const probe = 'import pypdfium2, PIL, weasyprint';
+  const envPy = process.env.CANN_PYTHON || process.env.PYTHON;
+  const candidates = [
+    envPy,
+    // pyenv 安装的版本：没有 shim 也能直接命中
+    ...(function () {
+      const list = [];
+      try {
+        const dir = path.join(process.env.HOME || '/root', '.pyenv', 'versions');
+        for (const v of fs.readdirSync(dir)) list.push(path.join(dir, v, 'bin', 'python3'));
+      } catch { /* ignore */ }
+      return list;
+    })(),
+    path.join(process.env.HOME || '/root', '.pyenv', 'shims', 'python3'),
+    '/usr/local/bin/python3',
+    '/usr/bin/python3',
+    'python3',
+  ].filter(Boolean);
+  const seen = new Set();
+  for (const c of candidates) {
+    if (seen.has(c)) continue;
+    seen.add(c);
+    try {
+      const r = spawnSync(c, ['-c', probe], { encoding: 'utf8', timeout: 30000 });
+      if (r.status === 0) { _pyCache = c; return c; }
+    } catch { /* try next */ }
+  }
+  _pyCache = 'python3'; // 都探测失败：退回 PATH，让实际报错暴露缺依赖
+  return _pyCache;
+}
 const { exportColumns } = require('./business');
 const { reportCharts, REPORT_SECTION_TITLE, normalizeLayout } = require('./stats');
 
@@ -726,7 +767,7 @@ function renderPdfAsync(html, outPath) {
     fs.mkdirSync(tmpDir, { recursive: true });
     const htmlPath = path.join(tmpDir, `${uid()}.html`);
     fs.writeFileSync(htmlPath, html, 'utf8');
-    const child = spawn('python3', ['-m', 'weasyprint', '-e', 'utf-8', htmlPath, outPath]);
+    const child = spawn(resolvePython(), ['-m', 'weasyprint', '-e', 'utf-8', htmlPath, outPath]);
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 180000);
@@ -756,7 +797,7 @@ function rasterizeAsync(pdfPath, pngPath, scale = 2, opts = {}) {
     // 第 5 个参数 fullwidth：只裁上下白边，保留页面原始宽度（分段图要等宽）
     const args = [script, pdfPath, pngPath, String(scale), '10'];
     if (opts.fullWidth) args.push('fullwidth');
-    const child = spawn('python3', args);
+    const child = spawn(resolvePython(), args);
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 180000);
