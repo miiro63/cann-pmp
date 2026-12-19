@@ -37,6 +37,8 @@
       case 'category': return `<span class="badge b-gray plain">${esc(item.category || '—')}</span>`;
       case 'customer': return `<span class="t-mute">${esc(item.customer || '—')}</span>`;
       case 'plan': return `<div class="t-mono">${fmtDate(item[conf.dateKey])}</div>${alertBadge(item.alert)}`;
+      case 'actual': return item.actual_date ? `<div class="t-mono">${fmtDate(item.actual_date)}</div>` : '<span class="t-mute">—</span>';
+      case 'version': return item.landing_version ? `<div class="t-ellip" title="${esc(item.landing_version)}">${esc(item.landing_version)}</div>` : '<span class="t-mute">—</span>';
       case 'created': return `<div class="t-mono">${fmtDate(item.created_at)}</div>`;
       case 'train_time': return `<div class="t-mono">${fmtDateTime(item.train_time)}</div>${alertBadge(item.alert)}`;
       case 'links': return `<div class="flex" style="gap:4px">
@@ -55,6 +57,7 @@
   const HEAD_LABELS = {
     title: '概述', dts_no: 'DTS 单号', status: '状态', priority: '优先级', risk: '风险等级', owner: '当前责任人', lab: '实验室责任人',
     site: '现场跟踪人', trainer: '培训人', component: '责任组件', category: '类别', customer: '客户', plan: '计划时间',
+    actual: '实际交付', version: '落地版本',
     created: '提出时间', train_time: '培训时间', links: '归档链接', actions: '',
   };
 
@@ -69,7 +72,7 @@
         </select></td>`
       : '');
     const head = conf.columns.map((key) => {
-      const sortKey = key === 'plan' ? conf.dateKey : key === 'train_time' ? 'train_time' : key === 'created' ? 'created_at' : key === 'owner' ? null : null;
+      const sortKey = key === 'plan' ? conf.dateKey : key === 'actual' ? 'actual_date' : key === 'train_time' ? 'train_time' : key === 'created' ? 'created_at' : key === 'owner' ? null : null;
       const sorted = sortKey && sort === sortKey;
       return `<th class="${sortKey ? 'sortable' : ''} ${sorted ? 'sorted' : ''}" ${sortKey ? `data-sort="${sortKey}"` : ''} style="${key === 'actions' ? 'width:96px;text-align:right' : ''}">
         ${HEAD_LABELS[key]}${sortKey ? `<span class="s-ico">${sorted ? (order === 'asc' ? '▲' : '▼') : '↕'}</span>` : ''}</th>`;

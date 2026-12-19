@@ -13,10 +13,11 @@
       statuses: REQ_STATUS,
       kanban: REQ_STATUS,
       searchPlaceholder: '搜索需求概述、责任人、SE、组件、提交人或进展内容',
-      columns: ['title', 'status', 'priority', 'owner', 'component', 'plan', 'created', 'actions'],
+      columns: ['title', 'status', 'priority', 'owner', 'component', 'plan', 'actual', 'version', 'created', 'actions'],
       sortOptions: [
         { key: 'updated_at', label: '最后更新' }, { key: 'priority', label: '优先级' },
-        { key: 'plan_date', label: '计划交付时间' }, { key: 'created_at', label: '提出时间' },
+        { key: 'plan_date', label: '计划交付时间' }, { key: 'actual_date', label: '实际交付时间' },
+        { key: 'created_at', label: '提出时间' },
       ],
       filters: [
         { key: 'status', label: '状态', options: REQ_STATUS },
@@ -36,15 +37,18 @@
         { key: 'description', label: '详细描述', type: 'textarea', max: 256, group: '基本信息', full: true },
         { key: 'component', label: '责任组件', type: 'text', max: 64, group: '基本信息' },
         { key: 'jdc_url', label: 'JDC 链接', type: 'url', group: '基本信息', placeholder: 'https://…' },
+        { key: 'landing_version', label: '落地版本', type: 'text', max: 256, group: '基本信息', full: true, placeholder: '如：CANN 8.0.RC1' },
         { key: 'owner', label: '当前责任人', type: 'person', required: true, group: '人员信息', prefix: 'owner' },
         { key: 'se', label: '需求分析SE', type: 'person', required: true, group: '人员信息', prefix: 'se' },
         { key: 'plan_date', label: '计划交付时间', type: 'datetime', required: true, group: '时间信息' },
+        { key: 'actual_date', label: '实际交付时间', type: 'datetime', group: '时间信息' },
         { key: 'progress', label: '当前进展', type: 'textarea', required: true, max: 512, group: '进展记录', full: true, createOnly: true },
       ],
       detail: [
         { title: '基础信息', fields: [
           { key: 'title', label: '需求概述', full: true }, { key: 'description', label: '详细描述', full: true },
           { key: 'component', label: '责任组件' }, { key: 'jdc_url', label: 'JDC 链接', type: 'link' },
+          { key: 'landing_version', label: '落地版本', full: true },
         ] },
         { title: '业务信息', fields: [
           { key: 'status', label: '状态', type: 'status' }, { key: 'priority', label: '优先级', type: 'priority' },
@@ -54,7 +58,8 @@
           { key: 'submitter_name', label: '提交人', type: 'person' },
         ] },
         { title: '时间信息', fields: [
-          { key: 'plan_date', label: '计划交付时间', type: 'datetime' }, { key: 'created_at', label: '提出时间', type: 'datetime' },
+          { key: 'plan_date', label: '计划交付时间', type: 'datetime' }, { key: 'actual_date', label: '实际交付时间', type: 'datetime' },
+          { key: 'created_at', label: '提出时间', type: 'datetime' },
           { key: 'updated_at', label: '最后修改时间', type: 'datetime' },
         ] },
       ],

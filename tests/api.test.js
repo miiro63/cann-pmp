@@ -82,11 +82,14 @@ test('管理员可以在项目中新增需求，普通成员默认不能编辑',
       status: '开发中', priority: 'P1', se_name: '赵敏', se_emp_no: 'C0102',
       owner_name: '王宇', owner_emp_no: 'C0101', component: '通信库',
       plan_date: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) + 'T18:00',
+      actual_date: '2026-12-18T10:30', landing_version: 'CANN 8.0.RC1（适配验证）',
       progress: '初始进展',
     },
   });
   assert.equal(res.status, 201, JSON.stringify(res.data));
   requirementId = res.data.record.id;
+  assert.equal(res.data.record.landing_version, 'CANN 8.0.RC1（适配验证）');
+  assert.ok(res.data.record.actual_date, '实际交付时间应落库');
 
   res = await worker.login('wangyu', 'Cann@2024');
   assert.equal(res.status, 200);
@@ -96,6 +99,20 @@ test('管理员可以在项目中新增需求，普通成员默认不能编辑',
 
   res = await worker.req(`/api/projects/${projectId}/requirements/${requirementId}`, { method: 'DELETE' });
   assert.equal(res.status, 403);
+});
+
+test('关键需求落地版本最长 256 字符，实际交付时间 / 落地版本会带进周报新增需求列表', async () => {
+  let res = await admin.req(`/api/projects/${projectId}/requirements/${requirementId}`, { method: 'PATCH', body: { landing_version: 'V'.repeat(256) } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  res = await admin.req(`/api/projects/${projectId}/requirements/${requirementId}`, { method: 'PATCH', body: { landing_version: 'V'.repeat(257) } });
+  assert.equal(res.status, 400);
+
+  const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  res = await admin.req(`/api/projects/${projectId}/reports/preview`, { method: 'POST', body: { start: today, end: today } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const mine = (res.data.report.requirements.newList || []).find((x) => x.title === '自动化测试需求：训练吞吐优化');
+  assert.ok(mine, '本周新建的需求应出现在周报新增列表');
+  assert.ok('landing_version' in mine && 'actual_date' in mine, '周报新增列表应带实际交付时间与落地版本');
 });
 
 test('普通用户只能看到本人负责或参与的数据', async () => {

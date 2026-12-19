@@ -73,6 +73,8 @@ const SHEET_COLUMNS = {
     { key: 'owner_name', label: '当前责任人姓名', aliases: ['责任人', '责任人姓名'], person: 'owner' },
     { key: 'owner_emp_no', label: '责任人工号', aliases: ['责任人编号'], person: 'owner' },
     { key: 'plan_date', label: '计划交付时间', aliases: ['计划时间', '计划交付'], kind: 'date', required: true },
+    { key: 'actual_date', label: '实际交付时间', aliases: ['实际交付'], kind: 'date' },
+    { key: 'landing_version', label: '落地版本', aliases: ['落地版本号', '版本'] },
     { key: 'progress', label: '当前进展', aliases: ['进展'] },
   ],
   transactions: [

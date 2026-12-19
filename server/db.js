@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS requirements (
   component TEXT,
   jdc_url TEXT,
   plan_date TEXT,
+  actual_date TEXT,
+  landing_version TEXT,
   submitter_id TEXT, submitter_name TEXT, submitter_emp_no TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -428,6 +430,9 @@ ensureColumn('project_milestones', 'track', 'track TEXT');
 ensureColumn('project_milestones', 'is_key', 'is_key INTEGER NOT NULL DEFAULT 0');
 // 周报编辑页保存的版式：板块顺序 / 隐藏项 / 各段文字
 ensureColumn('weekly_reports', 'layout_json', "layout_json TEXT NOT NULL DEFAULT ''");
+// 关键需求：实际交付时间、落地版本（交付后回填，列表与周报都会展示）
+ensureColumn('requirements', 'actual_date', 'actual_date TEXT');
+ensureColumn('requirements', 'landing_version', 'landing_version TEXT');
 // 可配置 Tab 的数据类型：需求 / 事务 / 问题三个场景按此列区分，空值视为「未分类」
 for (const t of ['requirements', 'transactions', 'issues']) {
   ensureColumn(t, 'data_type', 'data_type TEXT');

@@ -715,7 +715,7 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
       newImp: newImp.length,
     },
     requirements: {
-      newList: newReq.map((r) => ({ title: r.title, priority: r.priority, status: r.status, owner_name: r.owner_name, plan_date: r.plan_date })),
+      newList: newReq.map((r) => ({ title: r.title, priority: r.priority, status: r.status, owner_name: r.owner_name, plan_date: r.plan_date, actual_date: r.actual_date, landing_version: r.landing_version })),
       changedCount: changedReqIds.size,
       progressCount,
       delivered: requirements.filter((r) => doneReqIds.has(r.id)).map((r) => ({ title: r.title, owner_name: r.owner_name, plan_date: r.plan_date })),

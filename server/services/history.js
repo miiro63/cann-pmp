@@ -10,11 +10,16 @@ const FIELD_LABELS = {
   root_cause: '问题根因', customer: '客户', category: '类别', occurred_date: '问题发生日期',
   occurred_at: '回溯时间', device_type: '设备类型', version: '版本', expected_goal: '预期达成目标',
   miss_reason: '未达成原因', improvement_plan: '后续改进计划', material_url: '材料归档链接',
-  video_url: '录屏归档链接', train_time: '培训时间', total: '合计',
+  video_url: '录屏归档链接', train_time: '培训时间', landing_version: '落地版本', total: '合计',
+};
+
+// 同名字段在不同场景的显示名不同（actual_date：需求叫「实际交付时间」，问题叫「实际解决时间」）
+const MODULE_FIELD_LABELS = {
+  requirements: { actual_date: '实际交付时间', plan_date: '计划交付时间' },
 };
 
 const TRACKED_FIELDS = {
-  requirements: ['title', 'description', 'status', 'priority', 'component', 'plan_date', 'jdc_url', 'owner_name', 'owner_emp_no', 'se_name', 'se_emp_no'],
+  requirements: ['title', 'description', 'status', 'priority', 'component', 'plan_date', 'actual_date', 'landing_version', 'jdc_url', 'owner_name', 'owner_emp_no', 'se_name', 'se_emp_no'],
   transactions: ['title', 'detail', 'status', 'priority', 'component', 'plan_date', 'lab_owner_name', 'lab_owner_emp_no', 'site_tracker_name', 'site_tracker_emp_no', 'conclusion'],
   issues: ['title', 'description', 'status', 'risk', 'component', 'plan_date', 'actual_date', 'root_cause', 'customer', 'device_type', 'version', 'dts_no', 'issue_url', 'owner_name', 'owner_emp_no'],
   improvements: ['title', 'description', 'status', 'category', 'plan_date', 'customer', 'occurred_at', 'expected_goal', 'miss_reason', 'improvement_plan', 'owner_name', 'owner_emp_no'],
@@ -56,7 +61,8 @@ function addHistory({ projectId, module, recordId, user, action, changes = [], n
 function historyTimeline(projectId, module, recordId) {
   const rows = db.prepare(`SELECT * FROM business_histories WHERE project_id = ? AND module = ? AND record_id = ?
     ORDER BY created_at DESC, rowid DESC`).all(projectId, module, recordId);
-  return rows.map((r) => ({ ...r, field_label: FIELD_LABELS[r.field] || r.field }));
+  const byModule = MODULE_FIELD_LABELS[module] || {};
+  return rows.map((r) => ({ ...r, field_label: byModule[r.field] || FIELD_LABELS[r.field] || r.field }));
 }
 
 module.exports = { FIELD_LABELS, TRACKED_FIELDS, diffChanges, addHistory, historyTimeline };

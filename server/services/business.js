@@ -19,13 +19,13 @@ const CONFIG = {
     label: '关键需求', table: 'requirements', titleField: 'title',
     dateField: 'plan_date', progressTable: 'requirement_progress', progressFk: 'requirement_id',
     personFields: ['se', 'owner'],
-    searchFields: ['title', 'owner_name', 'owner_emp_no', 'se_name', 'se_emp_no', 'submitter_name', 'component', 'description'],
+    searchFields: ['title', 'owner_name', 'owner_emp_no', 'se_name', 'se_emp_no', 'submitter_name', 'component', 'description', 'landing_version'],
     searchProgress: true,
     filters: ['status', 'priority', 'component', 'owner_emp_no', 'se_emp_no'],
-    sortFields: ['priority', 'plan_date', 'created_at', 'updated_at'],
+    sortFields: ['priority', 'plan_date', 'actual_date', 'created_at', 'updated_at'],
     required: ['title', 'status', 'priority', 'se_name', 'se_emp_no', 'owner_name', 'owner_emp_no', 'plan_date'],
-    limits: { title: 64, description: 256, component: 64, progress: 512 },
-    ordinaryEdit: ['title', 'description', 'status', 'priority', 'progress', 'jdc_url', 'plan_date', 'se_name', 'se_emp_no'],
+    limits: { title: 64, description: 256, component: 64, progress: 512, landing_version: 256 },
+    ordinaryEdit: ['title', 'description', 'status', 'priority', 'progress', 'jdc_url', 'plan_date', 'actual_date', 'landing_version', 'se_name', 'se_emp_no'],
   },
   transactions: {
     label: '事务跟踪', table: 'transactions', titleField: 'title',
@@ -358,12 +358,13 @@ function createRecord(module, project, data, user) {
   if (module === 'requirements') {
     const progress = (clean.progress || '').slice(0, 512);
     db.prepare(`INSERT INTO requirements (id,project_id,data_type,title,description,status,priority,progress,se_name,se_emp_no,se_user_id,
-      owner_name,owner_emp_no,owner_user_id,component,jdc_url,plan_date,submitter_id,submitter_name,submitter_emp_no,created_at,updated_at,last_modified_by)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      owner_name,owner_emp_no,owner_user_id,component,jdc_url,plan_date,actual_date,landing_version,submitter_id,submitter_name,submitter_emp_no,created_at,updated_at,last_modified_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       base.id, project.id, clean.data_type || null, clean.title, clean.description || '', clean.status, clean.priority, progress,
       clean.se_name, clean.se_emp_no, clean.se_user_id || null,
       clean.owner_name, clean.owner_emp_no, clean.owner_user_id || null,
       clean.component || null, clean.jdc_url || null, parseBeijing(clean.plan_date),
+      clean.actual_date ? parseBeijing(clean.actual_date) : null, clean.landing_version || null,
       user.id, user.name, user.emp_no, ts, ts, user.name
     );
     if (progress) {
@@ -445,7 +446,7 @@ function updateRecord(module, project, record, data, user, access) {
   for (const c of changes) {
     let value = clean[c.field];
     if (['plan_date', 'occurred_date', 'occurred_at', 'train_time', 'actual_date'].includes(c.field) && value) value = parseBeijing(value);
-    if (c.field.endsWith('_user_id') || c.field === 'component' || c.field === 'jdc_url' || c.field === 'issue_url') value = value || null;
+    if (c.field.endsWith('_user_id') || c.field === 'component' || c.field === 'jdc_url' || c.field === 'issue_url' || c.field === 'landing_version') value = value || null;
     sets.push(`${c.field} = ?`);
     params.push(value);
   }
@@ -505,6 +506,8 @@ const EXPORT_COLUMNS = {
     ['owner_name', '当前责任人'],
     ['owner_emp_no', '责任人工号'],
     ['plan_date', '计划交付时间'],
+    ['actual_date', '实际交付时间'],
+    ['landing_version', '落地版本'],
     ['created_at', '提出时间'],
     ['updated_at', '最后更新时间'],
     ['submitter_name', '提交人'],
