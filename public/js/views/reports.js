@@ -113,7 +113,7 @@
         <text x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">${totals[ci]}</text>
         <text x="${(x + bw / 2).toFixed(1)}" y="${height - 8}" text-anchor="middle" font-size="8.5" fill="#64748b">${esc(cat)}</text>`;
     }).join('');
-    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block">${bars}</svg>`;
+    return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="display:block;width:100%;height:${height}px">${bars}</svg>`;
   }
 
   /** 业务状态图例：一种业务一行，写明业务名与各状态数量
@@ -331,7 +331,9 @@
   }
 
   /** 业务状态分布：柱图按容器实际可用宽度渲染（SVG 宽度不会随 CSS 缩放，固定像素会留白或溢出）
-   *  监听容器尺寸变化重画：窗口缩放 / 侧栏折叠后柱图要跟着铺满左列，不能停在旧宽度留一条空白 */
+   *  监听容器尺寸变化重画：窗口缩放 / 侧栏折叠后柱图要跟着铺满左列，不能停在旧宽度留一条空白
+   *  宽度取 clientWidth（布局像素）：getBoundingClientRect 在浏览器缩放（Ctrl +/-）下返回的是缩放后的
+   *  视觉宽度，用它算会把 SVG 越画越小、柱子缩在左边；另补两帧重画，覆盖「挂载瞬间容器还没参与布局」 */
   function mountSplitChart(scope, statusChart) {
     scope.querySelectorAll('.rp-split-chart[data-rp-split]').forEach((box) => {
       const draw = () => {
@@ -341,6 +343,9 @@
         box.innerHTML = svgStacked(statusChart, w, 310);
       };
       draw();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { draw(); requestAnimationFrame(draw); });
+      }
       if (typeof ResizeObserver === 'undefined') return;
       if (box._rpRO) box._rpRO.disconnect();
       box._rpRO = new ResizeObserver(draw);
