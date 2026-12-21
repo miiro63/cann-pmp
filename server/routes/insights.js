@@ -11,12 +11,39 @@ const exporter = require('../services/export');
 
 const router = express.Router({ mergeParams: true });
 
+// 历史快照里的 statusDist 可能是旧状态名（如「开发中」「已交付」），按现行五态映射后再重算图表
+const LEGACY_REQ_STATUS = {
+  需求澄清: '需求分析', 方案分析: '需求分析', 待提交JDC: '需求分析', 待RAT评审: '需求分析',
+  RAT已接纳: '版本接纳', 开发中: '迭代开发', 已交付: '版本交付', 关闭: '验收落地',
+};
+
+// 老快照里需求明细行（newList / overdue 等）的 status 仍是旧名，递归换成现行五态，
+// 避免导出的 PDF / Excel / 邮件里冒出新旧混排的状态名称。
+function migrateLegacyReqStatus(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 8) return;
+  if (Array.isArray(node)) { node.forEach((x) => migrateLegacyReqStatus(x, depth + 1)); return; }
+  if (typeof node.status === 'string' && LEGACY_REQ_STATUS[node.status]) node.status = LEGACY_REQ_STATUS[node.status];
+  for (const v of Object.values(node)) if (v && typeof v === 'object') migrateLegacyReqStatus(v, depth + 1);
+}
+
 /**
- * 历史周报的 stats_json 是生成时的快照，图表口径随后可能调整（如状态合并名称变更）。
+ * 历史周报的 stats_json 是生成时的快照，图表口径随后可能调整（如需求状态体系重构）。
  * 快照里保留了原始 statusDist，这里按当前口径重算 statusChart，保证老周报的预览 / 导出也是新口径。
  */
 function refreshStatusChart(stats) {
-  if (!stats || !stats.snapshot || !stats.snapshot.statusDist) return;
+  if (!stats) return;
+  if (stats.requirements) migrateLegacyReqStatus(stats.requirements);
+  if (!stats.snapshot || !stats.snapshot.statusDist) return;
+  const reqRows = stats.snapshot.statusDist.requirements || [];
+  const mergedMap = new Map();
+  for (const row of reqRows) {
+    const name = LEGACY_REQ_STATUS[row.name] || row.name;
+    mergedMap.set(name, (mergedMap.get(name) || 0) + (row.value || 0));
+  }
+  stats.snapshot = {
+    ...stats.snapshot,
+    statusDist: { ...stats.snapshot.statusDist, requirements: [...mergedMap.entries()].map(([name, value]) => ({ name, value })) },
+  };
   stats.charts = reportCharts(stats);
 }
 

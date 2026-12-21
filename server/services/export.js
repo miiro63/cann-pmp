@@ -502,7 +502,7 @@ function chartsBody(charts, { width = 430, height = 176, boxW = 405 } = {}) {
     <table class="chart-2col"><tr>
       <td class="cb-main">
         <div class="chart-title">业务状态分布</div>
-        <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析」</div>
+        <div class="chart-note">每种业务一行图例；关键需求按需求分析 / 版本接纳 / 迭代开发 / 版本交付 / 验收落地五态统计</div>
         <table class="chart-split narrow"><colgroup><col class="cs-col-chart" style="width:${chartPct}%"><col class="cs-col-legend" style="width:${legendPct}%"></colgroup><tr>
           <td class="cs-chart">${svgStacked(sc, { width: chartW, height: chartH })}</td>
           <td class="cs-legend">${statusLegend(charts.statusChart)}</td>

@@ -5,7 +5,7 @@ const { sendNotification, businessRecipients } = require('./notify');
 const { attachAlerts, resolveAlerts, ALERT_MODULES } = require('./alerts');
 
 const STATUS = {
-  requirements: ['需求澄清', '方案分析', '待提交JDC', '待RAT评审', 'RAT已接纳', '开发中', '已交付', '关闭'],
+  requirements: ['需求分析', '版本接纳', '迭代开发', '版本交付', '验收落地'],
   transactions: ['开启', '挂起', '关闭'],
   issues: ['开启', '挂起', '关闭'],
   improvements: ['开启', '挂起', '关闭'],

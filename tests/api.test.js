@@ -79,7 +79,7 @@ test('管理员可以在项目中新增需求，普通成员默认不能编辑',
     method: 'POST',
     body: {
       title: '自动化测试需求：训练吞吐优化', description: '用于验证权限与预警',
-      status: '开发中', priority: 'P1', se_name: '赵敏', se_emp_no: 'C0102',
+      status: '迭代开发', priority: 'P1', se_name: '赵敏', se_emp_no: 'C0102',
       owner_name: '王宇', owner_emp_no: 'C0101', component: '通信库',
       plan_date: new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) + 'T18:00',
       actual_date: '2026-12-18T10:30', landing_version: 'CANN 8.0.RC1（适配验证）',
@@ -265,7 +265,7 @@ test('项目归档后禁止新增业务记录', async () => {
   let res = await admin.req(`/api/projects/${projectId}/archive`, { method: 'POST' });
   assert.equal(res.status, 200);
   res = await admin.req(`/api/projects/${projectId}/requirements`, {
-    method: 'POST', body: { title: '归档后新增', status: '需求澄清', priority: 'P2', plan_date: '2027-01-01T18:00', se_name: '赵敏', se_emp_no: 'C0102', owner_name: '王宇', owner_emp_no: 'C0101', progress: '测试' },
+    method: 'POST', body: { title: '归档后新增', status: '需求分析', priority: 'P2', plan_date: '2027-01-01T18:00', se_name: '赵敏', se_emp_no: 'C0102', owner_name: '王宇', owner_emp_no: 'C0101', progress: '测试' },
   });
   assert.equal(res.status, 403);
   res = await admin.req(`/api/projects/${projectId}/restore`, { method: 'POST' });
@@ -830,16 +830,16 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   assert.ok(r.charts && Array.isArray(r.charts.modules) && r.charts.modules.length === 4, '应带 4 张模块卡');
   const m = r.charts.modules.find((x) => x.key === 'requirements');
   assert.ok('total' in m && 'completion' in m && Array.isArray(m.subs), '模块卡应含总量/完成率/细分');
-  // 状态分布：按业务分组，关键需求除「开发中 / 已交付」外合并为「需求分析」
+  // 状态分布：按业务分组，关键需求按 需求分析 / 版本接纳 / 迭代开发 / 版本交付 / 验收落地 五态直出
   const sc = r.charts.statusChart;
   assert.ok(sc && Array.isArray(sc.groups) && sc.groups.length >= 1, '状态分布应按业务分组');
   assert.deepEqual(sc.categories, sc.groups.map((g) => g.label), '柱状图分类应与业务分组一致');
   const reqGroup = sc.groups.find((g) => g.key === 'requirements');
   if (reqGroup) {
     const names = reqGroup.items.map((i) => i.name);
-    // 只允许出现合并后的三类：其余状态一律并入「需求分析」
+    const REQ_FIVE = ['需求分析', '版本接纳', '迭代开发', '版本交付', '验收落地'];
     for (const name of names) {
-      assert.ok(['需求分析', '开发中', '已交付'].includes(name), `关键需求不应单列状态「${name}」`);
+      assert.ok(REQ_FIVE.includes(name), `关键需求不应出现旧状态名「${name}」`);
     }
     assert.ok(reqGroup.items.every((i) => i.color && i.value > 0), '每条图例都应带颜色与数量');
     assert.equal(reqGroup.items.reduce((a, i) => a + i.value, 0), reqGroup.total);
@@ -994,7 +994,7 @@ test('可配置 Tab：配置需求 / 事务的 Tab，记录按数据类型归类
   // 未指定数据类型时落到第一个 Tab
   const created = await admin.req(`/api/projects/${projectId}/requirements`, {
     method: 'POST',
-    body: { title: 'Tab 归类测试需求', status: '需求澄清', priority: 'P2', se_name: '王宇', se_emp_no: 'C0101', owner_name: '赵敏', owner_emp_no: 'C0102', plan_date: '2026-12-30' },
+    body: { title: 'Tab 归类测试需求', status: '需求分析', priority: 'P2', se_name: '王宇', se_emp_no: 'C0101', owner_name: '赵敏', owner_emp_no: 'C0102', plan_date: '2026-12-30' },
   });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.equal(created.data.record.data_type, '版本需求', '未指定时应归入第一个 Tab');

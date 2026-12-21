@@ -3,7 +3,7 @@ const { db, nowISO, uid } = require('../db');
 const { sendNotification, businessRecipients, projectAdmins } = require('./notify');
 
 const ALERT_MODULES = {
-  requirements: { table: 'requirements', plan: 'plan_date', done: ['已交付', '关闭'], label: '需求', link: 'requirements' },
+  requirements: { table: 'requirements', plan: 'plan_date', done: ['版本交付', '验收落地'], label: '需求', link: 'requirements' },
   transactions: { table: 'transactions', plan: 'plan_date', done: ['关闭'], label: '事务', link: 'transactions' },
   issues: { table: 'issues', plan: 'plan_date', done: ['关闭'], label: '问题', link: 'issues' },
   improvements: { table: 'improvements', plan: 'plan_date', done: ['关闭'], label: '回溯改进', link: 'improvements' },

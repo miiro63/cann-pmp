@@ -17,7 +17,7 @@
   function kpiCard(key, m, title) {
     const meta = [];
     if (key === 'requirements') {
-      meta.push(`已交付 <b>${m.delivered}</b>`, `关闭 <b>${m.closed}</b>`, `P0/P1 <b>${m.p0p1}</b>`);
+      meta.push(`版本交付 <b>${m.delivered}</b>`, `验收落地 <b>${m.closed}</b>`, `P0/P1 <b>${m.p0p1}</b>`);
     } else if (key === 'transactions') {
       meta.push(`关闭 <b>${m.done}</b>`, `挂起 <b>${m.suspended}</b>`, `超期 <b style="color:#c92a2a">${m.overdue}</b>`);
     } else if (key === 'issues') {
@@ -462,7 +462,7 @@
       node.onclick = () => { location.hash = `#/${node.dataset.nav}`; };
     });
 
-    // status chart：口径由服务端统一给出（关键需求除开发中/已交付外合并为「需求分析」），
+    // status chart：口径由服务端统一给出（关键需求按需求分析/版本接纳/迭代开发/版本交付/验收落地五态），
     // 图例按业务逐行渲染在图表下方，说明每条柱子属于哪种业务、各状态多少
     const sc = data.statusChart || { categories: [], series: [], groups: [] };
     chart(body.querySelector('#chart-status'), {

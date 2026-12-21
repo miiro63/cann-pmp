@@ -127,28 +127,28 @@ function seed() {
 
   // ---------------- 需求 ----------------
   const reqSeed = [
-    ['Atlas 800T A2 分布式训练吞吐优化', '开发中', 'P0', 'C0101', 'C0102', -5, -62, '通信库'],
-    ['MindSpore 图模式下动态 Shape 算子适配', '方案分析', 'P1', 'C0104', 'C0105', 6, -18, '算子库'],
-    ['混合精度训练在 910B 上的精度对齐', '待RAT评审', 'P0', 'C0102', 'C0102', 2, -26, '训练框架'],
-    ['大模型分布式并行策略自动搜索', '需求澄清', 'P2', 'C0101', 'C0105', 25, -6, '调度器'],
-    ['HCCL 在 RoCE 网络下的自适应调优', '开发中', 'P1', 'C0106', 'C0103', -2, -48, '通信库'],
-    ['训练断点续训秒级恢复能力', '已交付', 'P1', 'C0101', 'C0102', -12, -75, '运行时'],
-    ['算子融合规则库扩展（Transformer 类）', '开发中', 'P2', 'C0103', 'C0101', 14, -34, '算子库'],
-    ['多机多卡训练故障自愈', '待提交JDC', 'P2', 'C0106', 'C0105', 8, -12, '调度器'],
-    ['训练任务资源弹性伸缩', 'RAT已接纳', 'P2', 'C0102', 'C0102', 20, -40, '调度器'],
-    ['AOE 调优工具支持自定义算子', '开发中', 'P3', 'C0103', 'C0103', 0, -30, '工具链'],
-    ['数据预处理流水线性能提升', '已交付', 'P2', 'C0104', 'C0105', -20, -90, '训练框架'],
-    ['模型权重在线热更新', '关闭', 'P3', 'C0101', 'C0102', -40, -110, '运行时'],
-    ['集群拓扑感知调度', '需求澄清', 'P3', 'C0106', 'C0105', 40, -3, '调度器'],
-    ['训练精度可视化诊断', '方案分析', 'P2', 'C0105', 'C0105', 12, -15, '工具链'],
-    ['FP8 训练支持预研', '需求澄清', 'P1', 'C0101', 'C0102', 55, -8, '训练框架'],
-    ['算子编译缓存共享', '开发中', 'P2', 'C0103', 'C0103', 5, -22, '工具链'],
-    ['大规模 Embedding 表分片方案', '待RAT评审', 'P1', 'C0102', 'C0101', 18, -28, '训练框架'],
-    ['训练任务优先级抢占', 'RAT已接纳', 'P2', 'C0106', 'C0105', 30, -44, '调度器'],
-    ['昇腾与 GPU 算子语义对齐', '关闭', 'P1', 'C0104', 'C0103', -35, -95, '算子库'],
-    ['训练日志智能归因', '需求澄清', 'P3', 'C0105', 'C0105', 60, -4, '工具链'],
-    ['显存碎片整理机制', '已交付', 'P2', 'C0101', 'C0102', -8, -66, '运行时'],
-    ['PyTorch 适配层算子覆盖率提升', '开发中', 'P1', 'C0103', 'C0101', 9, -38, '算子库'],
+    ['Atlas 800T A2 分布式训练吞吐优化', '迭代开发', 'P0', 'C0101', 'C0102', -5, -62, '通信库'],
+    ['MindSpore 图模式下动态 Shape 算子适配', '需求分析', 'P1', 'C0104', 'C0105', 6, -18, '算子库'],
+    ['混合精度训练在 910B 上的精度对齐', '需求分析', 'P0', 'C0102', 'C0102', 2, -26, '训练框架'],
+    ['大模型分布式并行策略自动搜索', '需求分析', 'P2', 'C0101', 'C0105', 25, -6, '调度器'],
+    ['HCCL 在 RoCE 网络下的自适应调优', '迭代开发', 'P1', 'C0106', 'C0103', -2, -48, '通信库'],
+    ['训练断点续训秒级恢复能力', '版本交付', 'P1', 'C0101', 'C0102', -12, -75, '运行时'],
+    ['算子融合规则库扩展（Transformer 类）', '迭代开发', 'P2', 'C0103', 'C0101', 14, -34, '算子库'],
+    ['多机多卡训练故障自愈', '需求分析', 'P2', 'C0106', 'C0105', 8, -12, '调度器'],
+    ['训练任务资源弹性伸缩', '版本接纳', 'P2', 'C0102', 'C0102', 20, -40, '调度器'],
+    ['AOE 调优工具支持自定义算子', '迭代开发', 'P3', 'C0103', 'C0103', 0, -30, '工具链'],
+    ['数据预处理流水线性能提升', '版本交付', 'P2', 'C0104', 'C0105', -20, -90, '训练框架'],
+    ['模型权重在线热更新', '验收落地', 'P3', 'C0101', 'C0102', -40, -110, '运行时'],
+    ['集群拓扑感知调度', '需求分析', 'P3', 'C0106', 'C0105', 40, -3, '调度器'],
+    ['训练精度可视化诊断', '需求分析', 'P2', 'C0105', 'C0105', 12, -15, '工具链'],
+    ['FP8 训练支持预研', '需求分析', 'P1', 'C0101', 'C0102', 55, -8, '训练框架'],
+    ['算子编译缓存共享', '迭代开发', 'P2', 'C0103', 'C0103', 5, -22, '工具链'],
+    ['大规模 Embedding 表分片方案', '需求分析', 'P1', 'C0102', 'C0101', 18, -28, '训练框架'],
+    ['训练任务优先级抢占', '版本接纳', 'P2', 'C0106', 'C0105', 30, -44, '调度器'],
+    ['昇腾与 GPU 算子语义对齐', '验收落地', 'P1', 'C0104', 'C0103', -35, -95, '算子库'],
+    ['训练日志智能归因', '需求分析', 'P3', 'C0105', 'C0105', 60, -4, '工具链'],
+    ['显存碎片整理机制', '版本交付', 'P2', 'C0101', 'C0102', -8, -66, '运行时'],
+    ['PyTorch 适配层算子覆盖率提升', '迭代开发', 'P1', 'C0103', 'C0101', 9, -38, '算子库'],
   ];
 
   const reqIds = [];
@@ -158,7 +158,7 @@ function seed() {
     const owner = users[ownerEmp]; const se = users[seEmp];
     const created = dayISO(createdOff, 9 + (idx % 8));
     const plan = dayISO(planOff, 18);
-    const progressText = status === '关闭' ? '需求已完成交付并关闭，相关能力已合入 8.2 版本。' : `当前处于${status}阶段，${idx % 3 === 0 ? '已完成方案初稿评审，待补充性能验证数据。' : idx % 3 === 1 ? '正在与框架侧联调，关键路径已识别。' : '按计划推进中，本周完成核心模块自验。'}`;
+    const progressText = status === '验收落地' ? '需求已完成交付并验收落地，相关能力已合入 8.2 版本。' : `当前处于${status}阶段，${idx % 3 === 0 ? '已完成方案初稿评审，待补充性能验证数据。' : idx % 3 === 1 ? '正在与框架侧联调，关键路径已识别。' : '按计划推进中，本周完成核心模块自验。'}`;
     db.prepare(`INSERT INTO requirements (id,project_id,title,description,status,priority,progress,se_name,se_emp_no,se_user_id,owner_name,owner_emp_no,owner_user_id,component,jdc_url,plan_date,submitter_id,submitter_name,submitter_emp_no,created_at,updated_at,last_modified_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       id, p1.id, title, `围绕 ${comp} 方向的 8.2 版本关键需求，需完成方案设计、开发自验与版本交付。`, status, priority, progressText,
@@ -169,7 +169,7 @@ function seed() {
       VALUES (?,?,?,?,?,?,?,?)`).run(uid(), p1.id, id, progressText, owner.id, owner.name, owner.emp, dt(createdOff + 1, 14));
     db.prepare(`INSERT INTO business_histories (id,project_id,module,record_id,user_id,user_name,user_emp_no,action,field,old_value,new_value,note,created_at)
       VALUES (?,?,?,?,?,?,?,'create',NULL,NULL,NULL,?,?)`).run(uid(), p1.id, 'requirements', id, users.C0002.id, users.C0002.name, users.C0002.emp, `创建关键需求「${title}」`, created);
-    const initial = '需求澄清';
+    const initial = '需求分析';
     if (status !== initial) {
       const changedAt = dt(Math.min(-1, createdOff + 5), 11);
       db.prepare(`INSERT INTO business_histories (id,project_id,module,record_id,user_id,user_name,user_emp_no,action,field,old_value,new_value,note,created_at)
@@ -328,12 +328,12 @@ function seed() {
 
   // ---------------- 项目二数据 ----------------
   const p2Req = [
-    ['金融行业推理算子精度对齐', '开发中', 'P0', 'C0102', 'C0102', -4, -35, '算子库'],
-    ['动态 Shape 推理性能优化', '方案分析', 'P1', 'C0104', 'C0102', 10, -20, '运行时'],
-    ['模型转换工具 ONNX 算子补齐', '待RAT评审', 'P2', 'C0103', 'C0103', 3, -28, '工具链'],
-    ['推理服务多实例显存隔离', '需求澄清', 'P1', 'C0102', 'C0101', 35, -7, '运行时'],
-    ['运营商行业模型适配', '已交付', 'P2', 'C0106', 'C0104', -6, -60, '训练框架'],
-    ['推理精度在线比对能力', '关闭', 'P3', 'C0103', 'C0102', -30, -80, '工具链'],
+    ['金融行业推理算子精度对齐', '迭代开发', 'P0', 'C0102', 'C0102', -4, -35, '算子库'],
+    ['动态 Shape 推理性能优化', '需求分析', 'P1', 'C0104', 'C0102', 10, -20, '运行时'],
+    ['模型转换工具 ONNX 算子补齐', '需求分析', 'P2', 'C0103', 'C0103', 3, -28, '工具链'],
+    ['推理服务多实例显存隔离', '需求分析', 'P1', 'C0102', 'C0101', 35, -7, '运行时'],
+    ['运营商行业模型适配', '版本交付', 'P2', 'C0106', 'C0104', -6, -60, '训练框架'],
+    ['推理精度在线比对能力', '验收落地', 'P3', 'C0103', 'C0102', -30, -80, '工具链'],
   ];
   p2Req.forEach(([title, status, priority, ownerEmp, seEmp, planOff, createdOff, comp], idx) => {
     const id = uid();
@@ -423,7 +423,7 @@ function seed() {
   });
 
   // ---------------- 项目三（归档） ----------------
-  const p3Req = [['7.0 版本算子兼容性补丁', '关闭', 'P2', 'C0106', 'C0107', -20, -120], ['历史版本 CVE 漏洞修复', '已交付', 'P1', 'C0107', 'C0106', -10, -100]];
+  const p3Req = [['7.0 版本算子兼容性补丁', '验收落地', 'P2', 'C0106', 'C0107', -20, -120], ['历史版本 CVE 漏洞修复', '版本交付', 'P1', 'C0107', 'C0106', -10, -100]];
   p3Req.forEach(([title, status, priority, ownerEmp, seEmp, planOff, createdOff]) => {
     const id = uid(); const owner = users[ownerEmp]; const se = users[seEmp];
     db.prepare(`INSERT INTO requirements (id,project_id,title,description,status,priority,progress,se_name,se_emp_no,se_user_id,owner_name,owner_emp_no,owner_user_id,component,jdc_url,plan_date,submitter_id,submitter_name,submitter_emp_no,created_at,updated_at,last_modified_by)
@@ -439,12 +439,12 @@ function seed() {
   // ---------------- 通知、审计、预警 ----------------
   const notifySeed = [
     ['C0002', p1.id, 'assign', '新任务分配：HCCL 在 RoCE 网络下的自适应调优', '您被指定为需求「HCCL 在 RoCE 网络下的自适应调优」的当前责任人，计划交付时间临近，请关注进展。', 'requirements', reqIds[4]?.id, 0],
-    ['C0002', p1.id, 'status_change', '状态变更：混合精度训练在 910B 上的精度对齐', '王宇 将需求状态从「方案分析」变更为「待RAT评审」。', 'requirements', reqIds[2]?.id, 0],
+    ['C0002', p1.id, 'status_change', '状态变更：混合精度训练在 910B 上的精度对齐', '王宇 将需求状态从「需求分析」变更为「版本接纳」。', 'requirements', reqIds[2]?.id, 0],
     ['C0002', p1.id, 'issue_new', '新增高风险问题：训练任务偶发 HCCL 超时', '刘洋 登记了现场问题「训练任务偶发 HCCL 超时」，风险等级为高，请及时跟进。', 'issues', null, 0],
     ['C0002', p1.id, 'training', '培训安排：HCCL 通信库原理与排障', '培训「HCCL 通信库原理与排障」计划于近期开展，请准时参加。', 'trainings', null, 1],
     ['C0001', p1.id, 'member', '项目成员变更', '孙倩 已被添加为项目「CANN 训练加速组件 8.2 版本研发」成员。', null, null, 0],
     ['C0101', p1.id, 'assign', '新任务分配：Atlas 800T A2 分布式训练吞吐优化', '您被指定为需求「Atlas 800T A2 分布式训练吞吐优化」的当前责任人。', 'requirements', reqIds[0]?.id, 1],
-    ['C0101', p1.id, 'status_change', '状态变更：训练断点续训秒级恢复能力', '需求「训练断点续训秒级恢复能力」状态已更新为「已交付」。', 'requirements', null, 0],
+    ['C0101', p1.id, 'status_change', '状态变更：训练断点续训秒级恢复能力', '需求「训练断点续训秒级恢复能力」状态已更新为「版本交付」。', 'requirements', null, 0],
   ];
   for (const [emp, pid, type, title, content, module, recordId, read] of notifySeed) {
     const u = users[emp];

@@ -239,7 +239,7 @@
           <div class="rp-chart-box rp-cb-main">
             <div>
               <div class="rp-chart-title">业务状态分布</div>
-              <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析」</div>
+              <div class="rp-tiny">每种业务一行图例；关键需求按需求分析 / 版本接纳 / 迭代开发 / 版本交付 / 验收落地五态统计</div>
               <div class="rp-split">
                 <div class="rp-split-chart" data-rp-split="1"></div>
                 <div class="rp-split-legend">${statusLegend(charts.statusChart)}</div>

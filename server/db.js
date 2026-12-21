@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS requirements (
   project_id TEXT NOT NULL REFERENCES projects(id),
   title TEXT NOT NULL,
   description TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT '需求澄清',
+  status TEXT NOT NULL DEFAULT '需求分析',
   priority TEXT NOT NULL DEFAULT 'P2',
   progress TEXT DEFAULT '',
   se_name TEXT, se_emp_no TEXT, se_user_id TEXT,
@@ -439,6 +439,43 @@ for (const t of ['requirements', 'transactions', 'issues']) {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_${t}_dtype ON ${t}(project_id, data_type, deleted_at)`);
 }
 
+// 需求状态体系调整（一次性幂等迁移）：
+// 旧八态 → 新五态：需求澄清 / 方案分析 / 待提交JDC / 待RAT评审 → 需求分析，
+// RAT已接纳 → 版本接纳，开发中 → 迭代开发，已交付 → 版本交付，关闭 → 验收落地。
+// 重复执行无副作用（新状态名不在 WHERE 条件里），历史变更记录里的旧状态名一并同步。
+const REQ_STATUS_MIGRATION = [
+  ['需求澄清', '需求分析'],
+  ['方案分析', '需求分析'],
+  ['待提交JDC', '需求分析'],
+  ['待RAT评审', '需求分析'],
+  ['RAT已接纳', '版本接纳'],
+  ['开发中', '迭代开发'],
+  ['已交付', '版本交付'],
+  ['关闭', '验收落地'],
+];
+function migrateRequirementStatuses() {
+  const bump = db.prepare('UPDATE requirements SET status = ?, updated_at = ? WHERE status = ?');
+  const bumpOldVal = db.prepare(`UPDATE business_histories SET old_value = ?
+    WHERE module = 'requirements' AND field = 'status' AND old_value = ?`);
+  const bumpNewVal = db.prepare(`UPDATE business_histories SET new_value = ?
+    WHERE module = 'requirements' AND field = 'status' AND new_value = ?`);
+  const bumpNote = db.prepare(`UPDATE business_histories SET note = replace(note, ?, ?)
+    WHERE module = 'requirements' AND note LIKE ?`);
+  const now = nowISO();
+  for (const [oldName, newName] of REQ_STATUS_MIGRATION) {
+    bump.run(newName, now, oldName);
+    bumpOldVal.run(newName, oldName);
+    bumpNewVal.run(newName, oldName);
+    // note 里是「状态由「旧名」变更为「新名」」这样的文案，只替换带书名号的独立词
+    bumpNote.run(`「${oldName}」`, `「${newName}」`, `%「${oldName}」%`);
+    // 进展文本里自动生成的「当前处于XX阶段」也换成新状态名，避免页面出现新旧混排
+    db.prepare('UPDATE requirements SET progress = replace(progress, ?, ?) WHERE progress LIKE ?')
+      .run(`当前处于${oldName}阶段`, `当前处于${newName}阶段`, `%当前处于${oldName}阶段%`);
+    db.prepare('UPDATE requirement_progress SET content = replace(content, ?, ?) WHERE content LIKE ?')
+      .run(`当前处于${oldName}阶段`, `当前处于${newName}阶段`, `%当前处于${oldName}阶段%`);
+  }
+}
+
 function nowISO() {
   return new Date().toISOString();
 }
@@ -454,5 +491,7 @@ function parseBeijing(value) {
   if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(value)) return new Date(value).toISOString();
   return new Date(value + (value.length === 16 ? ':00' : '') + '+08:00').toISOString();
 }
+
+migrateRequirementStatuses();
 
 module.exports = { db, nowISO, uid, parseBeijing, DB_FILE };

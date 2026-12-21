@@ -4,7 +4,7 @@ const { alertInfo, isDone, beijingDayKey } = require('./alerts');
 const projectplan = require('./projectplan');
 
 const DONE_STATUS = {
-  requirements: ['已交付', '关闭'],
+  requirements: ['版本交付', '验收落地'],
   transactions: ['关闭'],
   issues: ['关闭'],
   improvements: ['关闭'],
@@ -91,8 +91,8 @@ function dashboard(projectId) {
   }
 
   const reqMetric = moduleMetrics('requirements', data.requirements);
-  reqMetric.delivered = data.requirements.filter((r) => r.status === '已交付').length;
-  reqMetric.closed = data.requirements.filter((r) => r.status === '关闭').length;
+  reqMetric.delivered = data.requirements.filter((r) => r.status === '版本交付').length;
+  reqMetric.closed = data.requirements.filter((r) => r.status === '验收落地').length;
   reqMetric.p0p1 = data.requirements.filter((r) => ['P0', 'P1'].includes(r.priority) && !DONE_STATUS.requirements.includes(r.status)).length;
 
   const txnMetric = moduleMetrics('transactions', data.transactions);
@@ -344,9 +344,9 @@ function memberMatrix(projectId, roles) {
 
 /**
  * 业务状态分布的展示口径（大盘与周报共用，保证两处一致）：
- * 关键需求的「需求澄清 / 方案分析 / 待提交JDC / 待RAT评审 / RAT已接纳 / 关闭」
- * 统一并入「需求分析」，只把真正在开发和已交付的单独拆出来；
- * 其余业务保持自身状态，图例按业务各占一行，避免十几条图例糊在一起。
+ * 关键需求按「需求分析 / 版本接纳 / 迭代开发 / 版本交付 / 验收落地」五态直出，
+ * 与列表、看板上的状态枚举完全一致，不再做二次合并；
+ * 其余业务保持自身状态，图例按业务各占一行。
  */
 const STATUS_MODULES = [
   { key: 'requirements', label: '关键需求' },
@@ -355,19 +355,20 @@ const STATUS_MODULES = [
   { key: 'improvements', label: '回溯改进' },
   { key: 'trainings', label: '培训' },
 ];
-const REQ_MERGED = '需求分析';
-const REQ_KEEP = ['开发中', '已交付'];
+const REQ_STATUS_ORDER = ['需求分析', '版本接纳', '迭代开发', '版本交付', '验收落地'];
 const STATUS_ORDER = {
-  requirements: [REQ_MERGED, '开发中', '已交付'],
+  requirements: REQ_STATUS_ORDER,
   transactions: ['开启', '挂起', '关闭'],
   issues: ['开启', '挂起', '关闭'],
   improvements: ['开启', '挂起', '关闭'],
   trainings: ['待开始', '完成'],
 };
 const STATUS_COLOR = {
-  [REQ_MERGED]: '#7c3aed',
-  开发中: '#1d4ed8',
-  已交付: '#0f8f68',
+  需求分析: '#7c3aed',
+  版本接纳: '#2563eb',
+  迭代开发: '#1d4ed8',
+  版本交付: '#0f8f68',
+  验收落地: '#475569',
   开启: '#0ea5e9',
   挂起: '#d97706',
   关闭: '#94a3b8',
@@ -379,20 +380,10 @@ const STATUS_COLOR_FALLBACK = ['#1d4ed8', '#0d9488', '#d97706', '#7c3aed', '#be1
 function statusChartOf(statusDist = {}) {
   const groups = STATUS_MODULES.map(({ key, label }) => {
     const rows = statusDist[key] || [];
-    let items;
-    if (key === 'requirements') {
-      const merged = rows.filter((x) => !REQ_KEEP.includes(x.name)).reduce((a, x) => a + (x.value || 0), 0);
-      items = [
-        { name: REQ_MERGED, value: merged },
-        { name: '开发中', value: rows.find((x) => x.name === '开发中')?.value || 0 },
-        { name: '已交付', value: rows.find((x) => x.name === '已交付')?.value || 0 },
-      ];
-    } else {
-      const order = STATUS_ORDER[key] || [];
-      const rank = (n) => { const i = order.indexOf(n); return i < 0 ? 99 : i; };
-      items = rows.map((x) => ({ name: x.name, value: x.value || 0 }))
-        .sort((a, b) => rank(a.name) - rank(b.name) || b.value - a.value);
-    }
+    const order = STATUS_ORDER[key] || [];
+    const rank = (n) => { const i = order.indexOf(n); return i < 0 ? 99 : i; };
+    const items = rows.map((x) => ({ name: x.name, value: x.value || 0 }))
+      .sort((a, b) => rank(a.name) - rank(b.name) || b.value - a.value);
     return { key, label, items: items.filter((i) => i.value > 0), total: items.reduce((a, i) => a + i.value, 0) };
   }).filter((g) => g.total > 0);
 
@@ -422,8 +413,8 @@ function reportCharts(report) {
   });
   const modules = [
     mod('requirements', '关键需求', [
-      ['已交付', m.requirements?.delivered || 0],
-      ['关闭', m.requirements?.closed || 0],
+      ['版本交付', m.requirements?.delivered || 0],
+      ['验收落地', m.requirements?.closed || 0],
       ['P0/P1', m.requirements?.p0p1 || 0],
     ]),
     mod('transactions', '事务跟踪', [
@@ -661,7 +652,7 @@ function buildWeeklyReport(projectId, startDate, endDate, manual = {}) {
   const newTxn = transactions.filter((r) => inRange(r.created_at, startISO, endISO));
   const newIssue = issues.filter((r) => inRange(r.created_at, startISO, endISO));
   const newImp = improvements.filter((r) => inRange(r.created_at, startISO, endISO));
-  const changedReqIds = new Set(requirements.filter((r) => statusChanged('requirements', ['需求澄清', '方案分析', '待提交JDC', '待RAT评审', 'RAT已接纳', '开发中', '已交付', '关闭']).includes(r.id)).map((r) => r.id));
+  const changedReqIds = new Set(requirements.filter((r) => statusChanged('requirements', REQ_STATUS_ORDER).includes(r.id)).map((r) => r.id));
 
   const progressCount = db.prepare(`SELECT COUNT(*) c FROM requirement_progress WHERE project_id=? AND created_at>=? AND created_at<?`)
     .get(projectId, startISO, endISO).c;

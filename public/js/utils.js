@@ -328,8 +328,8 @@
   }
 
   const STATUS_TONES = {
-    需求澄清: 'gray', 方案分析: 'teal', 待提交JDC: 'violet', 待RAT评审: 'amber', RAT已接纳: 'blue',
-    开发中: 'blue', 已交付: 'green', 关闭: 'gray', 开启: 'blue', 挂起: 'amber', 完成: 'green', 待开始: 'violet',
+    需求分析: 'violet', 版本接纳: 'blue', 迭代开发: 'blue', 版本交付: 'green', 验收落地: 'gray',
+    开启: 'blue', 挂起: 'amber', 关闭: 'gray', 完成: 'green', 待开始: 'violet',
   };
   function statusTone(status) { return STATUS_TONES[status] || 'gray'; }
   function statusBadge(status) {

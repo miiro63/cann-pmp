@@ -399,7 +399,7 @@ function registerPeople(projectId, module, record, summary) {
 
 const TEMPLATE_SHEETS = [
   { name: '关键需求', module: 'requirements', samples: [
-    { data_type: '', title: '样例：算子融合性能优化', description: '补充背景与验收口径', status: '开发中', priority: 'P1', component: '算子融合', jdc_url: '', se_name: '王宇', se_emp_no: 'C0101', owner_name: '赵敏', owner_emp_no: 'C0102', plan_date: '2026-12-20', progress: '完成初版设计' },
+    { data_type: '', title: '样例：算子融合性能优化', description: '补充背景与验收口径', status: '迭代开发', priority: 'P1', component: '算子融合', jdc_url: '', se_name: '王宇', se_emp_no: 'C0101', owner_name: '赵敏', owner_emp_no: 'C0102', plan_date: '2026-12-20', progress: '完成初版设计' },
   ] },
   { name: '事务跟踪', module: 'transactions', samples: [
     { data_type: '', title: '样例：客户现场环境搭建', detail: '现场协调事项', status: '开启', priority: 'P2', component: '通信库', lab_owner_name: '陈昊', lab_owner_emp_no: 'C0103', site_tracker_name: '刘洋', site_tracker_emp_no: 'C0104', plan_date: '2026-12-15', progress: '设备已到位', conclusion: '' },
