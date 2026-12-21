@@ -830,16 +830,16 @@ test('周报关键风险用一句话前置，图表与大盘同源，矩阵只�
   assert.ok(r.charts && Array.isArray(r.charts.modules) && r.charts.modules.length === 4, '应带 4 张模块卡');
   const m = r.charts.modules.find((x) => x.key === 'requirements');
   assert.ok('total' in m && 'completion' in m && Array.isArray(m.subs), '模块卡应含总量/完成率/细分');
-  // 状态分布：按业务分组，关键需求除「开发中 / 已交付」外合并为「需求分析与版本接纳」
+  // 状态分布：按业务分组，关键需求除「开发中 / 已交付」外合并为「需求分析」
   const sc = r.charts.statusChart;
   assert.ok(sc && Array.isArray(sc.groups) && sc.groups.length >= 1, '状态分布应按业务分组');
   assert.deepEqual(sc.categories, sc.groups.map((g) => g.label), '柱状图分类应与业务分组一致');
   const reqGroup = sc.groups.find((g) => g.key === 'requirements');
   if (reqGroup) {
     const names = reqGroup.items.map((i) => i.name);
-    // 只允许出现合并后的三类：其余状态一律并入「需求分析与版本接纳」
+    // 只允许出现合并后的三类：其余状态一律并入「需求分析」
     for (const name of names) {
-      assert.ok(['需求分析与版本接纳', '开发中', '已交付'].includes(name), `关键需求不应单列状态「${name}」`);
+      assert.ok(['需求分析', '开发中', '已交付'].includes(name), `关键需求不应单列状态「${name}」`);
     }
     assert.ok(reqGroup.items.every((i) => i.color && i.value > 0), '每条图例都应带颜色与数量');
     assert.equal(reqGroup.items.reduce((a, i) => a + i.value, 0), reqGroup.total);

@@ -3,13 +3,22 @@ const express = require('express');
 const { db, nowISO, uid } = require('../db');
 const auth = require('../auth');
 const { projectMiddleware, scopeFilter } = require('../permissions');
-const { dashboard, workloadRows, buildWeeklyReport, DONE_STATUS, normalizeLayout, applyLayout } = require('../services/stats');
+const { dashboard, workloadRows, buildWeeklyReport, DONE_STATUS, normalizeLayout, applyLayout, reportCharts } = require('../services/stats');
 const { upcomingList, alertInfo } = require('../services/alerts');
 const { sendNotification } = require('../services/notify');
 const plan = require('../services/projectplan');
 const exporter = require('../services/export');
 
 const router = express.Router({ mergeParams: true });
+
+/**
+ * 历史周报的 stats_json 是生成时的快照，图表口径随后可能调整（如状态合并名称变更）。
+ * 快照里保留了原始 statusDist，这里按当前口径重算 statusChart，保证老周报的预览 / 导出也是新口径。
+ */
+function refreshStatusChart(stats) {
+  if (!stats || !stats.snapshot || !stats.snapshot.statusDist) return;
+  stats.charts = reportCharts(stats);
+}
 
 router.get('/dashboard', auth.requireAuth, projectMiddleware, (req, res) => {
   if (!req.access.canDashboard && !req.access.isProjectAdmin) return res.status(403).json({ error: '没有查看项目大盘的权限' });
@@ -144,6 +153,7 @@ router.get('/reports/:id', auth.requireAuth, projectMiddleware, (req, res) => {
   let layout = null;
   try { layout = JSON.parse(row.layout_json || 'null'); } catch { layout = null; }
   const stats = JSON.parse(row.stats_json || '{}');
+  refreshStatusChart(stats);
   res.json({ report: { ...row, layout, stats } });
 });
 
@@ -154,6 +164,7 @@ router.get('/reports/:id/download', auth.requireAuth, projectMiddleware, async (
   if (!row) return res.status(404).json({ error: '周报不存在' });
   const stats = JSON.parse(row.stats_json || '{}');
   stats.manual = { summary: row.summary, risks: row.risks, next: row.next_focus };
+  refreshStatusChart(stats);
   // 应用编辑页保存的板块顺序 / 隐藏项 / 文字，导出内容与预览保持一致
   let layout = null;
   try { layout = JSON.parse(row.layout_json || 'null'); } catch { layout = null; }

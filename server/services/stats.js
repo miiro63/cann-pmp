@@ -345,7 +345,7 @@ function memberMatrix(projectId, roles) {
 /**
  * 业务状态分布的展示口径（大盘与周报共用，保证两处一致）：
  * 关键需求的「需求澄清 / 方案分析 / 待提交JDC / 待RAT评审 / RAT已接纳 / 关闭」
- * 统一并入「需求分析与版本接纳」，只把真正在开发和已交付的单独拆出来；
+ * 统一并入「需求分析」，只把真正在开发和已交付的单独拆出来；
  * 其余业务保持自身状态，图例按业务各占一行，避免十几条图例糊在一起。
  */
 const STATUS_MODULES = [
@@ -355,7 +355,7 @@ const STATUS_MODULES = [
   { key: 'improvements', label: '回溯改进' },
   { key: 'trainings', label: '培训' },
 ];
-const REQ_MERGED = '需求分析与版本接纳';
+const REQ_MERGED = '需求分析';
 const REQ_KEEP = ['开发中', '已交付'];
 const STATUS_ORDER = {
   requirements: [REQ_MERGED, '开发中', '已交付'],

@@ -462,7 +462,7 @@
       node.onclick = () => { location.hash = `#/${node.dataset.nav}`; };
     });
 
-    // status chart：口径由服务端统一给出（关键需求除开发中/已交付外合并为「需求分析与版本接纳」），
+    // status chart：口径由服务端统一给出（关键需求除开发中/已交付外合并为「需求分析」），
     // 图例按业务逐行渲染在图表下方，说明每条柱子属于哪种业务、各状态多少
     const sc = data.statusChart || { categories: [], series: [], groups: [] };
     chart(body.querySelector('#chart-status'), {

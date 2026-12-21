@@ -461,23 +461,10 @@ function riskBars(dist) {
 
 const CN_NO = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
-/** 状态条目：短名整体不折行；长名（如「需求分析与版本接纳」）在「与 / 和 / 及」之后强制折成两行，不会把词拆散
- *  长名占一个两行小块：色块 + 第一段 + 数字在第一行，第二段缩进到与第一段首字对齐（色块宽 + 间距），
- *  同一行后面的其它条目按顶部对齐，于是都落在第一行而不是被挤到第二行 */
+/** 状态条目：一行色块 + 名称 + 数量；整条不折行（列窄时条目之间自然换行） */
 function statusItem(i) {
-  const chars = Array.from(String(i.name == null ? '' : i.name));
-  let parts;
-  if (chars.length >= 8) {
-    let cut = chars.findIndex((c, idx) => idx >= 3 && (c === '与' || c === '和' || c === '及' || c === '、'));
-    cut = cut >= 3 ? cut + 1 : 5;
-    parts = [chars.slice(0, cut).join(''), chars.slice(cut).join('')];
-  } else {
-    parts = [chars.join('')];
-  }
-  const sw = `<i style="background:${i.color}"></i>`;
-  // 数字跟第一段走（放在上面一行），第二段只留文字
-  const lines = parts.map((t, k) => `<span class="sl-np${k ? ' sl-l2' : ''}">${k === 0 ? sw : ''}${escapeHtml(t)}${k === 0 ? ` <em>${i.value}</em>` : ''}</span>`);
-  return `<span class="sl-it${parts.length > 1 ? ' sl-multi' : ''}">${lines.join('')}</span>`;
+  const name = String(i.name == null ? '' : i.name);
+  return `<span class="sl-it"><span class="sl-np"><i style="background:${i.color}"></i>${escapeHtml(name)} <em>${i.value}</em></span></span>`;
 }
 
 /** 业务状态图例：一种业务一行，写明业务名与各状态数量（关键需求已合并口径） */
@@ -501,16 +488,12 @@ function statusLegend(statusChart) {
  */
 function chartsBody(charts, { width = 430, height = 176, boxW = 405 } = {}) {
   const sc = charts.statusChart || { groups: [], series: [] , categories: [] };
-  // 图例从柱状图下方挪到右侧：柱状图吃掉腾出来的高度，整张卡片的高度保持不变
-  // 图例列收窄到 25%，柱状图列占 75%；SVG 宽度严格按「列宽 - 2px」生成，
-  // 画宽了会压进图例列（weasyprint 的 SVG 不会自己缩放）
-  const legRatio = 0.25;
-  // 图例列给一个最小像素宽度：窄版（PDF）里「需求分析与 / 开发中 / 已交付」三项要排进同一行
-  const legendColW = Math.max(Math.round(boxW * legRatio), 172);
-  const chartColW = Math.max(180, boxW - legendColW);     // 柱状图列宽（像素）
-  const chartW = chartColW - 2;                            // SVG 严格按列宽画，画宽了会压进图例列
+  // 柱图在左、图例在右：柱图占大头，图例按 25% 收窄（按业务逐行、条目自动折行）
+  // 柱图宽度 = 列宽 - 2px，由于 weasyprint 的 SVG 不会自己缩放，必须严格按列宽画，不能超也不能小
+  const chartColW = Math.round(boxW * 0.75);
+  const chartW = chartColW - 2;
   // weasyprint 的 fixed 表格只认 col 的「比例」：像素值会被按 table 宽度等比放大，
-  // 所以这里换算成百分比，保证图例列拿到上面算出的宽度
+  // 所以这里换算成百分比，保证柱图列拿到 75% 的宽度
   const chartPct = ((chartColW / boxW) * 100).toFixed(3);
   const legendPct = (100 - Number(chartPct)).toFixed(3);
   const chartH = height + 120;   // 120：补回原「柱图 + 下方图例块」的总高，图例挪到右侧后整张卡片高度基本不变
@@ -519,7 +502,7 @@ function chartsBody(charts, { width = 430, height = 176, boxW = 405 } = {}) {
     <table class="chart-2col"><tr>
       <td class="cb-main">
         <div class="chart-title">业务状态分布</div>
-        <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
+        <div class="chart-note">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析」</div>
         <table class="chart-split narrow"><colgroup><col class="cs-col-chart" style="width:${chartPct}%"><col class="cs-col-legend" style="width:${legendPct}%"></colgroup><tr>
           <td class="cs-chart">${svgStacked(sc, { width: chartW, height: chartH })}</td>
           <td class="cs-legend">${statusLegend(charts.statusChart)}</td>
@@ -599,7 +582,7 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col .chart-split { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 2px 0 0; }
     .chart-2col .chart-split td { padding: 0; border: 0; background: transparent; vertical-align: middle; }
     /* fixed 布局下首列没有 col 宽度，weasyprint 会把它撑成「内容宽」，导致图例列没被收窄 → 用 colgroup 钉死两列 */
-    /* 列宽（百分比，两列合计 100%）：柱状图占 73%，图例收窄到 27%（长文字自动换行） */
+    /* 列宽（百分比，两列合计 100%）：柱状图占 75%，图例收窄到 25%（长文字自动换行） */
     .chart-2col .chart-split col.cs-col-chart { width: 75%; }
     .chart-2col .chart-split col.cs-col-legend { width: 25%; }
     .chart-2col .chart-split td.cs-legend { padding-left: 8px; }
@@ -610,13 +593,9 @@ const REPORT_CSS_BODY = `    body { font-family: "Noto Sans CJK SC", "Noto Sans 
     .chart-2col .chart-split.narrow .sl-row { font-size: 6.6pt; line-height: 1.45; }
     .chart-2col .chart-split .sl-row > b { display: block; width: auto; }
     .chart-2col .chart-split .sl-items { display: inline; }
-    /* 图例条目按「行内文字」排，长名称（如「需求分析与版本接纳」）随列宽在字间断行，不会整条被挤到下一行 */
-    /* 条目按「两行小块」排：.sl-it 是 inline-block + 顶部对齐，长名的第二行只影响块内，
-       后面的条目仍贴着第一行的顶部 → 「开发中 / 已交付」与「需求分析与」的第一行对齐 */
+    /* 条目按「行内小块」排：整条不折行，列窄时条目之间自然换行 */
     .chart-2col .chart-split .sl-items .sl-it { display: inline-block; vertical-align: top; white-space: nowrap; margin-right: 2px; }
-    .chart-2col .chart-split .sl-items .sl-np { display: block; white-space: nowrap; margin-right: 0; }
-    /* 长名第二行缩进一个色块的宽度（7px + 2px 间距），首字与第一行首字对齐 */
-    .chart-2col .chart-split .sl-items .sl-np.sl-l2 { padding-left: 9px; }
+    .chart-2col .chart-split .sl-items .sl-np { white-space: nowrap; margin-right: 0; }
     .chart-2col .chart-split .sl-items span i { margin-right: 2px; vertical-align: -1px; }
     .stack-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 8.2pt; color: #64748b; margin-top: 2px; }
     .stack-legend i { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin-right: 3px; }

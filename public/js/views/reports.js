@@ -117,26 +117,11 @@
   }
 
   /** 业务状态图例：一种业务一行，写明业务名与各状态数量
-   *  条目按行内流排：短名整体不折行；长名（如「需求分析与版本接纳」）在「与 / 和 / 及」之后切段，
-   *  窄列里只在此断行，不会把词拆散（与导出侧 statusItem 同一套口径） */
+   *  条目按行内流排，整条不折行；列窄时条目之间自然换行（与导出侧 statusItem 同一套口径） */
   function statusLegend(statusChart) {
     const groups = (statusChart && statusChart.groups) || [];
     if (!groups.length) return '';
-    const item = (i) => {
-      const chars = Array.from(String(i.name == null ? '' : i.name));
-      let parts;
-      if (chars.length >= 8) {
-        let cut = chars.findIndex((c, idx) => idx >= 3 && (c === '与' || c === '和' || c === '及' || c === '、'));
-        cut = cut >= 3 ? cut + 1 : 5;
-        parts = [chars.slice(0, cut).join(''), chars.slice(cut).join('')];
-      } else {
-        parts = [chars.join('')];
-      }
-      const sw = `<i style="background:${i.color}"></i>`;
-      // 数字跟第一段走（放在上面一行），第二段只留文字并缩进一个色块宽度，首字与第一段首字对齐
-      const lines = parts.map((t, k) => `<span class="rp-sl-np${k ? ' rp-sl-l2' : ''}">${k === 0 ? sw : ''}${esc(t)}${k === 0 ? ` <em>${i.value}</em>` : ''}</span>`);
-      return `<span class="rp-sl-it${parts.length > 1 ? ' rp-sl-multi' : ''}">${lines.join('')}</span>`;
-    };
+    const item = (i) => `<span class="rp-sl-it"><span class="rp-sl-np"><i style="background:${i.color}"></i>${esc(String(i.name == null ? '' : i.name))} <em>${i.value}</em></span></span>`;
     return `<div class="rp-sl-rows">${groups.map((g) => `<div class="rp-sl-row">
       <b>${esc(g.label)}</b>
       <span class="rp-sl-items">${g.items.map(item).join('')}</span>
@@ -254,7 +239,7 @@
           <div class="rp-chart-box rp-cb-main">
             <div>
               <div class="rp-chart-title">业务状态分布</div>
-              <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析与版本接纳」</div>
+              <div class="rp-tiny">每种业务一行图例；关键需求的澄清 / 分析 / 评审 / 接纳合并为「需求分析」</div>
               <div class="rp-split">
                 <div class="rp-split-chart" data-rp-split="1"></div>
                 <div class="rp-split-legend">${statusLegend(charts.statusChart)}</div>
